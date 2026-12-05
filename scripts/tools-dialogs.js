@@ -54,7 +54,7 @@ export function wrapToolsDialogClasses(SystemRoll, ItemDialog) {
 }
 
 export async function installToolsDialogOverride() {
-  if (!game.modules?.get("swade-tools")?.active) return;
+  if (game.modules?.get("swade-better-combat")?.active || !game.modules?.get("swade-tools")?.active) return;
   const [{ default: SystemRoll }, { default: ItemDialog }, { default: RollControl }] = await importSwadeTools(
     "scripts/class/SystemRoll.js", "scripts/class/ItemDialog.js", "scripts/class/RollControl.js");
   wrapToolsDialogClasses(SystemRoll, ItemDialog);

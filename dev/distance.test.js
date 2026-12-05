@@ -63,4 +63,50 @@ describe("distance geometry and hover lifecycle", () => {
     context.mock.timers.tick(1); assert.equal(renders, 2);
     overlay.hover(a, true); overlay.reset(); context.mock.timers.tick(300); assert.equal(renders, 2);
   });
+  it("reuses stationary distance graphics and invalidates them when a token moves or hides", (context) => {
+    const source = {...token(0, 0), actor: {isOwner: true}};
+    const target = token(400, 0);
+    let measurements = 0;
+    let redraws = 0;
+    class Container {
+      addChild(child) { return child; }
+      destroy() {}
+    }
+    class Graphics {
+      clear() { redraws++; }
+      lineStyle() { return this; }
+      moveTo() { return this; }
+      lineTo() {}
+      beginFill() { return this; }
+      drawRoundedRect() { return this; }
+      endFill() {}
+    }
+    class Text {
+      anchor = {set() {}};
+      scale = {set() {}};
+      position = {set() {}};
+      width = 24;
+      height = 14;
+    }
+    const globals = {canvas: globalThis.canvas, PIXI: globalThis.PIXI, game: globalThis.game};
+    context.after(() => Object.assign(globalThis, globals));
+    globalThis.game = {user: {isGM: false}};
+    globalThis.PIXI = {Container, Graphics, Text};
+    globalThis.canvas = {ready: true, stage: {addChild() {}},
+      grid: {...grid, measurePath: () => { measurements++; return {distance: (target.x - source.x) / 100}; }}};
+    const overlay = new DistanceOverlay(() => source, () => true);
+    overlay.target = target;
+    overlay.ready = true;
+    overlay.refresh();
+    overlay.refresh();
+    assert.deepEqual([measurements, redraws, overlay.label.text], [1, 2, "4"]);
+    target.x += 100;
+    target.center.x += 100;
+    overlay.refresh();
+    assert.deepEqual([measurements, redraws, overlay.label.text], [2, 4, "5"]);
+    target.document.hidden = true;
+    overlay.refresh();
+    assert.equal(overlay.container, null);
+    assert.equal(measurements, 2);
+  });
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseFormula, rollStatistics, rangePosition } from "../scripts/roll-statistics.js";
-import { resolveRollFormula, withAcing } from "../scripts/roll-insights.js";
+import { parseFormula, rollStatistics } from "../scripts/roll-statistics.js";
+import { resolveRollFormula } from "../scripts/roll-insights.js";
 const near = (actual, expected, tolerance = 1e-8) => assert.ok(Math.abs(actual - expected) < tolerance, actual + " ≠ " + expected);
 
 describe("roll statistics", () => {
@@ -51,18 +51,11 @@ describe("roll statistics", () => {
     const easy=rollStatistics("{1d8x,1dw6}kh",{trait:true,target:4});
     const hard=rollStatistics("{1d8x,1dw6}kh",{trait:true,target:8});
     assert.ok(hard.outcomes[1]>easy.outcomes[1]); near(hard.outcomes.reduce((a,b)=>a+b,0),1);
-  });
-  it("centers the average and clamps extreme results", () => {
-    const finite=rollStatistics("2d6");
-    near(rangePosition(finite,2),0);near(rangePosition(finite,7),0.5);near(rangePosition(finite,12),1);
-    const acing=rollStatistics("1d6x");
-    near(rangePosition(acing,acing.average),0.5);near(rangePosition(acing,acing.minimum),0);assert.ok(rangePosition(acing,80)>.99);
+    assert.equal(hard.cdf, easy.cdf);
+    near(hard.cdf(4), rollStatistics("{1d8x,1dw6}kh").cdf(4));
   });
   it("resolves nested roll data without executing JavaScript", () => {
     assert.equal(resolveRollFormula("@str+@bonus",{str:"1d8",bonus:2}),"(1d8)+(2)");
-    assert.equal(withAcing("1d8+1d6x",true),"1d8x+1d6x");
-    assert.equal(withAcing("1d8x+1d6x",false),"1d8+1d6");
-    assert.equal(withAcing("1d1+1d6",true),"1d1+1d6x");
     assert.equal(rollStatistics(resolveRollFormula("@missing",{})),null);
     assert.equal(rollStatistics("globalThis.alert(1)"),null);
   });

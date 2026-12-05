@@ -85,7 +85,7 @@ export async function showModifierDialog(actor, token, spec) {
     const label = document.createElement("label");
     label.textContent = sbsI18n("swade-hud.UI.AlllinkedSkills_ae20ac6578");
     const input = document.createElement("input");
-    Object.assign(input, { name: sbsI18n("swade-hud.UI.linkedSkills_9c51b4fe20"), type: "checkbox", id: dialogId + "-linked-skills" });
+    Object.assign(input, { name: "linkedSkills", type: "checkbox", id: dialogId + "-linked-skills" });
     label.htmlFor = input.id;
     row.append(label, input);
     content.append(row);
@@ -98,7 +98,7 @@ export async function showModifierDialog(actor, token, spec) {
   const label = document.createElement("label");
   label.textContent = sbsI18n("swade-hud.UI.Timeunits_1bb4b94e65");
   const select = document.createElement("select");
-  select.name = sbsI18n("swade-hud.UI.units_c981a30c0e");
+  select.name = "units";
   select.id = dialogId + "-units";
   label.htmlFor = select.id;
   for (const [value, text] of [["rounds", sbsI18n("swade-hud.UI.Rounds_e9af9cdec8")], ["minutes", sbsI18n("swade-hud.UI.Minutes_4f846a84e7")], ["hours", sbsI18n("swade-hud.UI.Hours_21e8492938")]]) {

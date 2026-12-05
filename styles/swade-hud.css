@@ -12,7 +12,7 @@ body.game .swade-hud-tools-insights > .window-content > .dialog-content, body.ga
   flex: 0 0 auto;
 }
 
-.swade-hud-roll-insights, .swade-hud-roll-range {
+.swade-hud-roll-insights {
   box-sizing: border-box;
   min-width: 0;
   width: 100%;
@@ -20,7 +20,7 @@ body.game .swade-hud-tools-insights > .window-content > .dialog-content, body.ga
   font: 12px/1.3 var(--font-primary, "Signika", sans-serif);
   color: inherit;
 }
-.swade-hud-roll-insights .insight-unavailable, .swade-hud-roll-range .insight-unavailable {
+.swade-hud-roll-insights .insight-unavailable {
   font-size: 11px;
   opacity: 0.7;
   margin: 0.2em 0;
@@ -35,20 +35,6 @@ body.game .swade-hud-tools-insights > .window-content > .dialog-content, body.ga
   border: 1px solid var(--color-border-light-2, rgba(136, 136, 136, 0.4));
   border-radius: 3px;
   background: rgba(128, 128, 128, 0.08);
-}
-.swade-hud-roll-insights .damage-estimate {
-  display: grid;
-  gap: 3px;
-  text-align: center;
-  margin-block: 3px 7px;
-}
-.swade-hud-roll-insights .damage-estimate code {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  font-size: 11px;
-}
-.swade-hud-roll-insights .estimate-values {
-  font-weight: 600;
 }
 .swade-hud-roll-insights .success-heading {
   display: flex;
@@ -120,31 +106,6 @@ body.game .swade-hud-tools-insights > .window-content > .dialog-content, body.ga
   font-size: 10px;
   opacity: 0.75;
   margin-top: 5px;
-}
-
-.swade-hud-roll-range {
-  padding: 3px 0 7px;
-}
-.swade-hud-roll-range .range-labels {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  font-size: 10px;
-  margin-bottom: 3px;
-}
-.swade-hud-roll-range .range-labels > :last-child {
-  text-align: right;
-}
-.swade-hud-roll-range .range-track {
-  position: relative;
-  height: 7px;
-  background: rgba(128, 128, 128, 0.25);
-  border: 1px solid rgba(128, 128, 128, 0.35);
-  border-radius: 2px;
-}
-.swade-hud-roll-range .range-fill {
-  height: 100%;
-  border-radius: 1px;
 }
 
 .swade-hud-element {
@@ -2487,6 +2448,26 @@ aside.swade-hud-effect-info .description .addendum p {
 #swade-hud-sidebar .item-list {
   width: max-content;
 }
+#swade-hud-sidebar .inner {
+  scrollbar-width: thin;
+  scrollbar-color: #77665a transparent;
+}
+#swade-hud-sidebar .inner::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+#swade-hud-sidebar .inner::-webkit-scrollbar-track {
+  background: transparent;
+}
+#swade-hud-sidebar .inner::-webkit-scrollbar-thumb {
+  background: #77665a;
+  border-radius: 4px;
+}
+#swade-hud-sidebar .inner::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
 #swade-hud-sidebar .image {
   flex: 0 0 auto;
   overflow: hidden;
@@ -2656,16 +2637,59 @@ aside.swade-hud-effect-info .description .addendum p {
 #swade-hud-sidebar[data-type=actions] .item.attack .weapon-heading {
   padding: 0.1em 0.2em;
 }
+#swade-hud-sidebar[data-type=actions] .item.attack .weapon-heading > a[data-action=item-description]:not(.image) {
+  flex: 1 1 auto;
+}
+#swade-hud-sidebar[data-type=actions] .item.attack .weapon-heading > .image {
+  width: var(--action-image-height);
+  flex: 0 0 var(--action-image-height);
+}
+#swade-hud-sidebar[data-type=actions] .item.attack .weapon-heading .swade-hud-ammo-tab {
+  min-height: 0;
+  height: auto;
+  font-size: 0.82em;
+  line-height: 1.4;
+  padding: 0.08em 0.3em;
+}
+#swade-hud-sidebar[data-type=actions] .weapon-primary {
+  display: grid;
+  grid-template-columns: var(--category-width) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--variant-gap);
+  margin-top: 2px;
+}
+#swade-hud-sidebar[data-type=actions] .weapon-primary > .category {
+  margin-top: 1px;
+}
+#swade-hud-sidebar[data-type=actions] .item.attack .weapon-primary .variants {
+  margin-top: 0;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+#swade-hud-sidebar[data-type=actions] .weapon-supply-control {
+  justify-content: center;
+  min-width: 1.5em;
+  padding-inline: 0.2em;
+}
 #swade-hud-sidebar[data-type=actions] .item.attack .variants {
   min-width: 0;
   width: auto;
   max-width: 100%;
 }
 #swade-hud-sidebar[data-type=actions] .item.attack .variant {
+  flex: 0 0 auto;
   max-width: 100%;
   white-space: normal;
   height: auto;
   min-height: 1.584em;
+}
+#swade-hud-sidebar[data-type=actions] .item.attack .weapon-primary .variant {
+  min-width: 0;
+  padding-inline: 2px;
+  white-space: nowrap;
+}
+#swade-hud-sidebar[data-type=actions] .item.attack .weapon-primary .weapon-supply-control {
+  min-width: 1.45em;
 }
 #swade-hud-sidebar[data-type=actions] .item.attack .ranged-action {
   margin-left: 0;
@@ -2675,7 +2699,7 @@ aside.swade-hud-effect-info .description .addendum p {
   flex: 0 0 var(--category-width);
 }
 #swade-hud-sidebar[data-type=actions] .item.attack .ranged-action .variant {
-  flex: 0 1 auto;
+  max-width: calc(100% - var(--category-width) - var(--variant-gap));
   min-width: 0;
 }
 #swade-hud-sidebar[data-type=actions] .hud-attack-options label {
@@ -2695,6 +2719,11 @@ aside.swade-hud-effect-info .description .addendum p {
 #swade-hud-sidebar[data-type=items] .item .name {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+#swade-hud-sidebar[data-type=items] .inventory-balances {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.12em;
 }
 #swade-hud-sidebar .power-pool {
   display: inline-flex;
@@ -2767,6 +2796,11 @@ aside.swade-hud-effect-info .description .addendum p {
   font-size: 0.9em;
   background: var(--input-background);
   padding-inline: 0.25em;
+}
+#swade-hud-sidebar[data-type=extras] .inner {
+  box-sizing: border-box;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
 }
 #swade-hud-sidebar[data-type=extras] .effects-columns {
   display: grid;
@@ -3068,8 +3102,21 @@ aside.swade-hud-effect-info .description .addendum p {
   line-height: 1.6;
   padding: 2px 6px;
 }
-.application.swade-hud-shortcut-popup .additional-actions button {
+.application.swade-hud-shortcut-popup .additional-actions, .application.swade-hud-shortcut-popup .usable-actions {
+  flex-direction: column;
+  align-items: stretch;
+  overflow-x: hidden;
+}
+.application.swade-hud-shortcut-popup .additional-actions button.blue, .application.swade-hud-shortcut-popup .usable-actions button.blue {
   flex: 0 0 auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: 100%;
+}
+.application.swade-hud-shortcut-popup .shortcut-actions > button.blue {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: 100%;
 }
 
 #ui-right-column-1:has(> #swade-hud-effects-panel) {
@@ -3238,6 +3285,79 @@ aside.swade-hud-effect-info[data-location=dock] .tags {
   display: grid;
   place-items: center;
   font-size: 32px;
+}
+
+.swade-hud-ammo-slot {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+#swade-hud-sidebar .item .name.charge-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
+}
+
+.swade-hud-ammo-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.65rem;
+  min-height: 1.4rem;
+  padding-inline: 0.25rem;
+  border-radius: 0.25rem 0.1rem 0.1rem 0.25rem;
+  border: 1px solid currentColor;
+  background: var(--color-bg-btn, #24212a);
+  color: inherit;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.swade-hud-ammo-capacity {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-width 120ms ease, opacity 120ms ease;
+}
+
+.swade-hud-ammo-tab:is(:hover, :focus-visible) .swade-hud-ammo-capacity {
+  max-width: 4rem;
+  opacity: 1;
+}
+
+.swade-hud-shortcut-ammo {
+  display: flex;
+  gap: 0.25rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid currentColor;
+}
+
+.swade-hud-shortcut-ammo-info {
+  display: flex;
+  flex: 1;
+  justify-content: flex-start;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.swade-hud-shortcut-ammo-reload {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.fa-arrows-rotate-reverse {
+  display: inline-block;
+  transform: scaleX(-1);
+}
+
+.swade-hud-cover-dialog .form-footer {
+  flex-direction: column;
+  align-items: stretch;
+}
+.swade-hud-cover-dialog .form-footer button {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .swade-hud-element :is(button, a, button i, a i),

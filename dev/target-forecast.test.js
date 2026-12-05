@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { attackKind, nativeAttackSnapshot, targetedForecasts } from "../scripts/target-forecast.js";
 import { rollStatistics } from "../scripts/roll-statistics.js";
-import { formatRollNumber } from "../scripts/roll-insights.js";
 let installedRules;
 try { installedRules = await import("../../swade-better-effects/scripts/rules.mjs"); }
 catch (error) { if (error.code !== "ERR_MODULE_NOT_FOUND") throw error; }
@@ -53,6 +52,13 @@ describe("targeted attack forecasts", () => {
     target.actor.system.stats.globalMods.targetAttackRanged = [{ label: "Dodge", value: -2 }];
     const [result] = await targetedForecasts(forecast, null, [target], async () => [{ label: "Dodge", value: -2 }, { label: "Combat Acrobat", value: -1 }]);
     assert.equal(result.target, 7);
+  });
+  it("retains native defender modifiers when the optional Tools adapter fails", async () => {
+    game.modules.set("swade-tools", { active: true });
+    target.actor.system.stats.globalMods.targetAttack = [{ label: "Ward", value: -2 }];
+    const [result] = await targetedForecasts(forecast, null, [target], async () => { throw new Error("Missing Tools adapter"); });
+    assert.equal(result.target, 10);
+    assert.match(result.defenseDetails, /Ward/);
   });
   it("counts Vulnerable once with native signed-string modifiers and in Tools previews", async () => {
     item.system.isMelee = false; item.system.isRanged = true;
@@ -115,9 +121,5 @@ describe("targeted attack forecasts", () => {
     assert.equal((await targetedForecasts(forecast))[0].target, 8);
     rule.ownerFlags = []; item.system.isMelee = false; item.system.isRanged = true;
     assert.equal((await targetedForecasts(forecast))[0].target, 4);
-  });
-  it("floors displayed estimates, including negative numbers and exact integer means", () => {
-    assert.equal(formatRollNumber(3.9), "3"); assert.equal(formatRollNumber(-3.1), "-4");
-    assert.equal(formatRollNumber(rollStatistics("2d6").average), "7"); assert.equal(formatRollNumber(Infinity), "∞");
   });
 });

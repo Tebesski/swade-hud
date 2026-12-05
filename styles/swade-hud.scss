@@ -143,6 +143,14 @@
   transform-origin: top left;
   --max-height: 70vh;
   .item-list { width: max-content; }
+  .inner {
+    scrollbar-width: thin;
+    scrollbar-color: #77665a transparent;
+    &::-webkit-scrollbar { width: 6px; height: 6px; }
+    &::-webkit-scrollbar-track { background: transparent; }
+    &::-webkit-scrollbar-thumb { background: #77665a; border-radius: 4px; }
+    &::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  }
   .image { flex: 0 0 auto; overflow: hidden; }
   .image img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .item.attack .weapon-heading {
@@ -211,22 +219,64 @@
     --min-width: 10em;
     --max-column-width: 12em;
     --action-image-height: 1.6em;
-    .item.attack .weapon-heading { padding: 0.1em 0.2em; }
+    .item.attack .weapon-heading {
+      padding: 0.1em 0.2em;
+      > a[data-action="item-description"]:not(.image) { flex: 1 1 auto; }
+      > .image {
+        width: var(--action-image-height);
+        flex: 0 0 var(--action-image-height);
+      }
+      .swade-hud-ammo-tab {
+        min-height: 0;
+        height: auto;
+        font-size: 0.82em;
+        line-height: 1.4;
+        padding: 0.08em 0.3em;
+      }
+    }
+    .weapon-primary {
+      display: grid;
+      grid-template-columns: var(--category-width) minmax(0, 1fr);
+      align-items: start;
+      gap: var(--variant-gap);
+      margin-top: 2px;
+      > .category { margin-top: 1px; }
+    }
+    .item.attack .weapon-primary .variants { margin-top: 0; }
+    .weapon-supply-control {
+      justify-content: center;
+      min-width: 1.5em;
+      padding-inline: .2em;
+    }
     .item.attack .variants {
       min-width: 0;
       width: auto;
       max-width: 100%;
     }
-    .item.attack .variant { max-width: 100%; white-space: normal; height: auto; min-height: 1.584em; }
+    .item.attack .variant {
+      flex: 0 0 auto;
+      max-width: 100%;
+      white-space: normal;
+      height: auto;
+      min-height: 1.584em;
+    }
     .item.attack .ranged-action { margin-left: 0; flex-wrap: nowrap; }
     .item.attack .ranged-action .category { flex: 0 0 var(--category-width); }
-    .item.attack .ranged-action .variant { flex: 0 1 auto; min-width: 0; }
+    .item.attack .ranged-action .variant {
+      max-width: calc(100% - var(--category-width) - var(--variant-gap));
+      min-width: 0;
+    }
     .hud-attack-options label { min-width: 0; white-space: normal; }
     .hud-attack-options { margin-bottom: 0.15em; gap: 0.15em 0.55em; }
     [data-action="generate-actions"] { padding: 0.2em; }
   }
   &[data-type="items"] .item-list > header { break-after: avoid-column; }
   &[data-type="items"] .item .name { white-space: normal; overflow-wrap: anywhere; }
+  &[data-type="items"] .inventory-balances {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.12em;
+  }
   .power-pool { display: inline-flex; align-items: center; gap: 0.15em; }
   .power-pool input { width: 2em; }
   .power-pool a { font-size: 0.6em; }
@@ -258,6 +308,7 @@
     .pp-cost { white-space: nowrap; font-size: 0.9em; background: var(--input-background); padding-inline: 0.25em; }
   }
   &[data-type="extras"] {
+    .inner { box-sizing: border-box; overflow-x: hidden; scrollbar-gutter: stable; }
     .effects-columns {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -396,7 +447,13 @@
   .shortcut-actions { display: flex; flex-direction: column; gap: 3px; margin: 0; min-width: 0; }
   .action-row { display: flex; gap: 3px; min-width: 0; overflow-x: auto; }
   button.blue { flex: 1 0 auto; min-height: 0; height: auto; white-space: nowrap; font: inherit; line-height: 1.6; padding: 2px 6px; }
-  .additional-actions button { flex: 0 0 auto; }
+  .additional-actions, .usable-actions {
+    flex-direction: column;
+    align-items: stretch;
+    overflow-x: hidden;
+    button.blue { flex: 0 0 auto; white-space: normal; overflow-wrap: anywhere; width: 100%; }
+  }
+  .shortcut-actions > button.blue { white-space: normal; overflow-wrap: anywhere; width: 100%; }
 }
 #ui-right-column-1:has(> #swade-hud-effects-panel) { position: relative; }
 .swade-hud-effect-description {
@@ -472,6 +529,36 @@ aside.swade-hud-effect-info {
   display: grid;
   place-items: center;
   font-size: 32px;
+}
+
+.swade-hud-ammo-slot { flex: 0 0 auto; align-self: center; }
+#swade-hud-sidebar .item .name.charge-heading { display: flex; align-items: center; justify-content: space-between; gap: .3rem; }
+.swade-hud-ammo-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.65rem;
+  min-height: 1.4rem;
+  padding-inline: .25rem;
+  border-radius: .25rem .1rem .1rem .25rem;
+  border: 1px solid currentColor;
+  background: var(--color-bg-btn, #24212a);
+  color: inherit;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.swade-hud-ammo-capacity { max-width: 0; opacity: 0; overflow: hidden; transition: max-width 120ms ease, opacity 120ms ease; }
+.swade-hud-ammo-tab:is(:hover, :focus-visible) .swade-hud-ammo-capacity { max-width: 4rem; opacity: 1; }
+.swade-hud-shortcut-ammo { display: flex; gap: .25rem; padding-bottom: .3rem; border-bottom: 1px solid currentColor; }
+.swade-hud-shortcut-ammo-info { display: flex; flex: 1; justify-content: flex-start; gap: .35rem; overflow-wrap: anywhere; }
+.swade-hud-shortcut-ammo-reload { flex: 0 0 auto; width: auto; }
+.fa-arrows-rotate-reverse { display: inline-block; transform: scaleX(-1); }
+
+.swade-hud-cover-dialog .form-footer {
+  flex-direction: column;
+  align-items: stretch;
+
+  button { flex: 0 0 auto; white-space: nowrap; }
 }
 
 .swade-hud-element :is(button, a, button i, a i),

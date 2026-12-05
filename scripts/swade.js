@@ -9,6 +9,7 @@ import { mountedSkill, rollMountedAttack, weaponModifiers, weaponOptionsForRoll,
 import { rollSupport } from "./support.js";
 import { isGrapple } from "./grapple-chat.js";
 import { applyRunningPenalty } from "./running.js";
+import { SUPPRESSIVE_FIRE_ACTION } from "./weapon-actions.js";
 export const MODULE_ID = "swade-hud";
 export const SWADE_TOOLS_SETTING = "disableSwadeToolsDialogs";
 export const SWADE_TOOLS_GLOBAL_SETTING = "disableSwadeToolsDialogsGlobally";
@@ -20,13 +21,13 @@ export const ATTRIBUTES = [
   ["vigor", "SWADE.AttrVig", "fa-heart-pulse"],
 ];
 export const SIDEBARS = [
-  ["actions", sbsI18n("swade-hud.UI.WeaponsActions_21aec0a2fd"), "fa-sword"],
-  ["items", sbsI18n("swade-hud.UI.Inventory_758f487fe8"), "fa-backpack"],
-  ["spells", sbsI18n("swade-hud.UI.Powers_3286cc91e5"), "fa-wand-magic-sparkles"],
-  ["skills", sbsI18n("swade-hud.UI.Skills_66d0f523a3"), "fa-hand"],
-  ["feats", sbsI18n("swade-hud.UI.EdgesHindrances_53cce7aec8"), "fa-medal"],
-  ["extras", sbsI18n("swade-hud.UI.Effects_358511c8c0"), "fa-sparkle"],
-  ["utilities", sbsI18n("swade-hud.UI.Extras_3038523738"), "fa-cubes"],
+  ["actions", "swade-hud.UI.WeaponsActions_21aec0a2fd", "fa-sword"],
+  ["items", "swade-hud.UI.Inventory_758f487fe8", "fa-backpack"],
+  ["spells", "swade-hud.UI.Powers_3286cc91e5", "fa-wand-magic-sparkles"],
+  ["skills", "swade-hud.UI.Skills_66d0f523a3", "fa-hand"],
+  ["feats", "swade-hud.UI.EdgesHindrances_53cce7aec8", "fa-medal"],
+  ["extras", "swade-hud.UI.Effects_358511c8c0", "fa-sparkle"],
+  ["utilities", "swade-hud.UI.Extras_3038523738", "fa-cubes"],
 ];
 export const PHYSICAL = ["weapon", "armor", "shield", "gear", "consumable"];
 export const localize = (key, fallback = key) => {
@@ -54,7 +55,7 @@ export function swadeToolsDialogsDisabled() {
     && game.settings?.get?.(MODULE_ID, SWADE_TOOLS_GLOBAL_SETTING) === true;
 }
 function swadeToolsEnabled() {
-  return game.modules?.get("swade-tools")?.active
+  return !game.modules?.get("swade-better-combat")?.active && game.modules?.get("swade-tools")?.active
     && !swadeToolsDialogsDisabled()
     && game.settings?.get?.(MODULE_ID, SWADE_TOOLS_SETTING) === false;
 }
@@ -62,7 +63,7 @@ function swadeTools() {
   return game.modules?.get("swade-tools")?.active ? game.swadetools : undefined;
 }
 export function hasSwadeToolsItemDialog(item) {
-  if (!swadeToolsEnabled() || !item || isGrapple(item)) return false;
+  if (game.modules.get("swade-better-combat")?.active || !swadeToolsEnabled() || !item || isGrapple(item)) return false;
   return (["weapon", "power"].includes(item.type) && typeof game.swadetools?.item === "function")
     || Boolean(item.system?.actions && typeof game.swade?.swadetoolsAttack === "function");
 }
@@ -74,7 +75,7 @@ export function openSwadeToolsItemDialog(actor, item, { castCard = false } = {})
     ? () => game.swadetools.item(actor, item.id)
     : () => game.swade.swadetoolsAttack(actor, item, true);
   const execute = () => withToolsForecast({ actor, item }, () => castCard ? withToolsPowerCast(item, open) : open());
-  const targeting = game.modules.get("swade-better-setting")?.api?.withAdvancedTargeting;
+  const targeting = game.modules.get("swade-better-combat")?.api?.withAdvancedTargeting;
   return targeting ? targeting({actor, item}, execute) : execute();
 }
 
@@ -112,6 +113,7 @@ export async function rollRunning(actor) {
 const shakenRecoveries = new WeakMap();
 export function recoverShaken(actor) {
   if (!actor?.isOwner || !canRollSkills(actor) || !hasStatus(actor, "shaken")) return;
+  if (game.modules?.get("swade-better-combat")?.api?.canRecoverShaken?.(actor, {notify: true}) === false) return;
   if (shakenRecoveries.has(actor)) return shakenRecoveries.get(actor);
   const recovery = (async () => {
     const flavor = localize("SWADE.EffectCallbacks.Shaken.Flavor", sbsI18n("swade-hud.UI.RecoverfromShaken_f40f449453"));
@@ -136,10 +138,15 @@ export async function useItem(actor, item, action = "formula", event, {
   castCard = false, nativeOnly = false, additionalMods = [], inheritedWeaponOptions, targetingResolved = false,
 } = {}) {
   if (!actor?.isOwner || !item) return;
-  const mounts = game.modules.get("swade-better-mounts-and-vehicles")?.api;
+  const combat = game.modules.get("swade-better-combat")?.api;
+  if (action === SUPPRESSIVE_FIRE_ACTION) {
+    if (combat?.supportsSuppression?.(item)) return combat.suppressiveFire(actor, {weapon: item});
+    return;
+  }
+  const mounts = game.modules.get("swade-better-mounts")?.api;
   if (action === "formula" && mounts?.handlesAction?.(item)) return mounts.useAction(actor, item);
   const additionalAction = item.system.actions?.additional?.[action];
-  const targeting = game.modules.get("swade-better-setting")?.api?.withAdvancedTargeting;
+  const targeting = combat?.withAdvancedTargeting;
   if (!targetingResolved && targeting) {
     const basic = actionKind(item);
     return targeting({actor, item, action, traitAction: action === "formula" && ["support", "test"].includes(basic),
@@ -160,7 +167,7 @@ export async function useItem(actor, item, action = "formula", event, {
   const weaponKind = weaponRollKind(item, action);
   const modes = weaponKind && (event || inheritedWeaponOptions)
     ? weaponOptionsForRoll(actor, item, action, inheritedWeaponOptions) : {};
-  const hasOptions = Object.entries(modes).some(([key, value]) => value && ![sbsI18n("swade-hud.UI.twoHanded_da0c1cf68c"), sbsI18n("swade-hud.UI.flatBlade_a443d4da06")].includes(key));
+  const hasOptions = Object.entries(modes).some(([key, value]) => value && key !== "twoHanded" && key !== "flatBlade");
   if (!nativeOnly && !basicAction && !hasOptions && hasSwadeToolsItemDialog(item) && isRoll) {
     // This opens Tools' complete item dialog; it owns the eventual roll and
     // resource expenditure. An undefined result is not a request to roll again.

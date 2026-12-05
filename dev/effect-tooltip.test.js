@@ -2,6 +2,18 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { activeEffects, EffectPanels, effectListTooltipPosition, showEffectVisibilityDialog } from "../scripts/effects.js";
 
+it("skips world-time refreshes until the rendered effect duration changes", () => {
+  const effect = {duration: {value: 60, units: "minutes", remaining: 59.8}};
+  const panels = new EffectPanels();
+  assert.equal(panels.durationsChanged(), false);
+  panels.durations.set(effect, "60 minutes remaining");
+  assert.equal(panels.durationsChanged(), false);
+  effect.duration.remaining = 58.9;
+  assert.equal(panels.durationsChanged(), true);
+  effect.duration.expired = true;
+  assert.equal(panels.durationsChanged(new Map([[effect, "Expired"]])), false);
+});
+
 describe("Effect icon visibility", () => {
   let actor, effect, choice, updates;
   beforeEach(() => {

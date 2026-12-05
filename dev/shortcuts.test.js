@@ -1,9 +1,46 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { itemShortcutActions } from "../scripts/item-actions.js";
+import { SwadeHUD } from "../scripts/hud.js";
 import { actorSize, adjustScale, setActorSize, tokenFootprint } from "../scripts/scale.js";
+import { SUPPRESSIVE_FIRE_ACTION, weaponActionLabel, weaponFiringOptions } from "../scripts/weapon-actions.js";
 
 globalThis.game = { i18n: { localize: (key) => key === "SWADE.AttrAgi" ? "Agility" : key } };
+
+it("serializes shortcut changes and keeps a delayed drop on its original profile and page", async (context) => {
+  const previousUser = game.user;
+  const previousResolver = globalThis.fromUuid;
+  context.after(() => { game.user = previousUser; globalThis.fromUuid = previousResolver; });
+  const profiles = { pc: { expandedSkills: ["notice"] } };
+  game.user = {
+    getFlag: () => profiles,
+    async update(fields) {
+      const [path, value] = Object.entries(fields)[0];
+      const [profile, field] = path.split(".").slice(-2);
+      (profiles[profile] ??= {})[field] = value;
+    },
+  };
+  const actor = {id: "pc", uuid: "Actor.pc", isOwner: true};
+  const hud = Object.assign(Object.create(SwadeHUD.prototype), {
+    actor, page: 0, profileWrite: Promise.resolve(), schedule() {}, isNativeHotbarEvent: () => false,
+  });
+  const target = {dataset: {slot: "2"}, classList: {contains: () => false}};
+  let finish;
+  globalThis.fromUuid = () => new Promise(resolve => { finish = resolve; });
+  const drop = hud.onDrop({target: {closest: () => target}, preventDefault() {}, stopPropagation() {},
+    dataTransfer: {getData: () => JSON.stringify({uuid: "Macro.later"})}});
+  const first = hud.setShortcut(0, {type: "attribute", key: "vigor"});
+  const second = hud.setShortcut(1, {type: "attribute", key: "spirit"});
+  hud.actor = {id: "other", uuid: "Actor.other", isOwner: true};
+  hud.page = 1;
+  finish({documentName: "Macro", uuid: "Macro.later"});
+  await Promise.all([first, second, drop]);
+  assert.deepEqual(profiles.pc.pages[0].slice(0, 3), [
+    {type: "attribute", key: "vigor"}, {type: "attribute", key: "spirit"}, {type: "Macro", uuid: "Macro.later"},
+  ]);
+  assert.deepEqual(profiles.pc.expandedSkills, ["notice"]);
+  assert.equal(profiles.other, undefined);
+});
 
 describe("configured shortcut actions", () => {
   const actor = { items: [{ id:"notice-id", name:"Notice", type:"skill", system:{swid:"notice"} }] };
@@ -26,6 +63,43 @@ describe("configured shortcut actions", () => {
   it("does not invent actions for a passive item", () => {
     assert.deepEqual(itemShortcutActions(actor,{system:{actions:{trait:"",additional:{}}}}),[]);
     assert.deepEqual(itemShortcutActions(actor,{system:{}}),[]);
+  });
+});
+
+describe("weapon firing options", () => {
+  const combat = "swade-better-combat";
+  const suppressorKey = "bc-toggle-suppressor";
+  const additional = {
+    burst: {name: "Three-Round Burst", type: "trait", dice: 1, resourcesUsed: 3, modifier: "+1"},
+    single: {name: "Single Shot", type: "trait", dice: 1, resourcesUsed: 1},
+    rof2: {name: "RoF 2", type: "trait", dice: 2},
+    [suppressorKey]: {name: "Toggle: Suppressor", type: "macro"},
+  };
+  const weapon = {type: "weapon", system: {isRanged: true, actions: {trait: "Shooting", additional}}};
+
+  it("puts additional firing modes in Attack and leaves the suppressor toggle inline", (context) => {
+    const previousModules = game.modules;
+    context.after(() => { game.modules = previousModules; });
+    game.modules = new Map([[combat, {api: {supportsSuppression: () => true}}]]);
+    const {modes, hiddenKeys} = weaponFiringOptions(weapon);
+    assert.deepEqual(modes.map(({key}) => key), ["burst", "rof2", SUPPRESSIVE_FIRE_ACTION]);
+    assert.deepEqual(Object.keys(additional).filter(key => !hiddenKeys.has(key)), [suppressorKey]);
+    assert.ok(!itemShortcutActions({items: []}, weapon).some(({key}) => key === "single"));
+
+    const configured = {...weapon, system: {...weapon.system, actions: {additional: {
+      ...additional, suppress: {name: "Suppressive Fire", type: "macro"},
+    }}}};
+    assert.deepEqual(weaponFiringOptions(configured).modes.map(({key}) => key), ["burst", "rof2", "suppress"]);
+  });
+
+  it("reads a mounted suppressor's current state when labeling its button", () => {
+    let off;
+    const attachment = {type: combat + ".attachment",
+      getFlag: (scope, key) => scope === combat && key === "attachmentOff" ? off : undefined};
+    const item = {...weapon, actor: {items: new Map([["suppressor", attachment]])}};
+    assert.equal(weaponActionLabel(item, suppressorKey, additional[suppressorKey]), "Toggle: Suppressor (ON)");
+    off = true;
+    assert.equal(weaponActionLabel(item, suppressorKey, additional[suppressorKey]), "Toggle: Suppressor (OFF)");
   });
 });
 

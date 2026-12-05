@@ -46,6 +46,11 @@ export function isChaseAction(item) {
   return kind === "chase" || kind?.startsWith("chase-");
 }
 
+export function isBreakFreeAction(item) {
+  return [actionKind(item), item.system?.swid, item.name].some(value =>
+    ["breaking-free-from-a-device", "breaking-free-from-device", "break-free"].includes(normalized(value)));
+}
+
 export function isResistanceOnlyAction(item) {
   const actions = item.system.actions;
   const additional = Object.values(actions?.additional ?? {});
@@ -53,6 +58,7 @@ export function isResistanceOnlyAction(item) {
 }
 
 export function actionUsesSkill(item) {
+  if (suppressionActionKey(item)) return true;
   const actions = item.system.actions;
   const traits = [actions?.trait, ...Object.values(actions?.additional ?? {})
     .filter(action => action.type === "trait" && !isOpposedAction(action)).map(action => action.override)];
@@ -60,10 +66,20 @@ export function actionUsesSkill(item) {
     [key, localize(label, key)].some(attribute => normalized(attribute) === normalized(trait))));
 }
 
+function suppressionActionKey(item) {
+  return actionKind(item) === "suppressive-fire" && item.system.actions?.additional?.suppress?.type === "macro"
+    ? "suppress" : null;
+}
+
 export function skillActions(actor, skill) {
   const matches = [];
   for (const item of itemsOf(actor, "action", "ability")) {
-    if (item.system.hidden || isChaseAction(item)) continue;
+    if (item.system.hidden || isChaseAction(item) || isBreakFreeAction(item)) continue;
+    const suppression = suppressionActionKey(item);
+    if (suppression && skillMatches(skill, "shooting")) {
+      matches.push({ item, action: suppression, label: item.name });
+      continue;
+    }
     const actions = item.system.actions;
     if (skillMatches(skill, actions?.trait)) matches.push({ item, action: "formula", label: item.name });
     for (const [key, entry] of Object.entries(actions?.additional ?? {})) {
@@ -115,21 +131,37 @@ export function generateBasicActions(actor) {
 async function addBasicActions(actor) {
   const corePack = game.packs?.get(CORE + ".swade-actions");
   const setting = game.modules.get(SETTING_MODULE)?.api;
-  const [core, supplement, mounts] = await Promise.all([
+  const [core, supplement, mounts, combat] = await Promise.all([
     corePack?.visible !== false ? corePack?.getDocuments() ?? [] : [],
     setting?.libraryActions?.() ?? game.packs?.get("world.better-setting-actions")?.getDocuments() ?? [],
-    game.modules.get("swade-better-mounts-and-vehicles")?.api?.libraryActions?.() ?? [],
+    game.modules.get("swade-better-mounts")?.api?.libraryActions?.() ?? [],
+    game.modules.get("swade-better-combat")?.api?.libraryActions?.() ?? [],
   ]);
   const skills = itemsOf(actor, "skill").filter(skill => !isUnskilledAttempt(skill));
-  const candidates = core.filter(item => item.type === "action" && CORE_ACTIONS.has(normalized(item.name))).map(item => copyAction(item));
-  for (const item of [...supplement, ...mounts].filter(item => item.type === "action")) {
+  const suppressiveFire = combat.find(item => item.flags?.["swade-better-combat"]?.actionKind === "suppressive-fire");
+  const candidates = core.filter(item => item.type === "action" && CORE_ACTIONS.has(normalized(item.name))
+    && (!suppressiveFire || normalized(item.name) !== "suppressive-fire")).map(item => copyAction(item));
+  for (const item of [...supplement, ...mounts, ...combat].filter(item => item.type === "action")) {
     const kind = item.flags?.[SETTING_MODULE]?.actionKind ?? normalized(item.name);
+    if (isBreakFreeAction(item)) continue;
+    if (suppressiveFire && item !== suppressiveFire && kind === "suppressive-fire") continue;
     if (kind === "chase" || kind.startsWith("chase-") || isResistanceOnlyAction(item)) continue;
     if (kind === "each-skill" || PER_SKILL.has(kind)) {
       for (const skill of skills) candidates.push(copyAction(item, { skill, kind: normalized(item.name), suffix: true }));
     } else candidates.push(copyAction(item, { kind }));
   }
   const existing = itemsOf(actor, "action");
+  if (suppressiveFire) {
+    const old = existing.find(item => item.flags?.[MODULE_ID]?.basicAction === "suppressive-fire"
+      && item.flags?.core?.sourceId?.startsWith("Compendium.swade-core-rules."));
+    if (old) {
+      const data = copyAction(suppressiveFire);
+      await old.update({"system.actions.trait": "",
+        ...Object.fromEntries(Object.keys(old.system.actions.additional).filter(id => !Object.hasOwn(data.system.actions.additional, id))
+          .map(id => [`system.actions.additional.-=${id}`, null])),
+        "system.actions.additional": data.system.actions.additional, "flags.core.sourceId": suppressiveFire.uuid});
+    }
+  }
   const keys = new Set(existing.map(item => item.flags?.[MODULE_ID]?.basicAction).filter(Boolean));
   const names = new Set(existing.map(item => normalized(item.name)));
   const data = candidates.filter(item => {
@@ -149,7 +181,8 @@ async function addBasicActions(actor) {
 }
 
 export function actionKind(item) {
-  return item.flags?.[MODULE_ID]?.actionKind ?? item.flags?.[SETTING_MODULE]?.actionKind;
+  return item.flags?.[MODULE_ID]?.actionKind ?? item.flags?.[SETTING_MODULE]?.actionKind
+    ?? item.flags?.["swade-better-combat"]?.actionKind;
 }
 
 export function findEdge(actor, ...ids) {
@@ -188,7 +221,7 @@ export function actionTarget() {
 
 export async function rollCommonSkillAction(actor, skill, kind, targetingResolved = false) {
   if (!actor?.isOwner || !Object.hasOwn(COMMON_SKILL_ACTIONS, kind)) return;
-  const targeting = game.modules.get("swade-better-setting")?.api?.withAdvancedTargeting;
+  const targeting = game.modules.get("swade-better-combat")?.api?.withAdvancedTargeting;
   if (!targetingResolved && targeting && ["support", "test"].includes(kind)) {
     return targeting({actor, traitAction: true}, () => rollCommonSkillAction(actor, skill, kind, true));
   }

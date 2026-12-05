@@ -26,7 +26,7 @@ export function patchTargetedDamageDialog(app, html) {
   if (!spender) { existing?.remove(); return; }
   if (existing) return;
   const gm = spender === game.user;
-  if (footer.querySelector(`[data-action="${gm ? sbsI18n("swade-hud.UI.bennyGMSoak_173f35847c") : sbsI18n("swade-hud.UI.bennySoak_92fcae6188")}"]`)) return;
+  if (footer.querySelector(`[data-action="${gm ? "bennyGMSoak" : "bennySoak"}"]`)) return;
 
   const button = document.createElement("button");
   button.type = "button";

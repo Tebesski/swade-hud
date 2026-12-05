@@ -18,7 +18,7 @@ export function attackKind(item, skill) {
 }
 export function incomingModifiers(actor, kind, token) {
   const mods = actor?.system.stats?.globalMods;
-  const result = [sbsI18n("swade-hud.UI.targetAttack_c5d6dea11e"), kind === "ranged" ? sbsI18n("swade-hud.UI.targetAttackRanged_9746a5c459") : sbsI18n("swade-hud.UI.targetAttackMelee_6dd7303d1e")]
+  const result = ["targetAttack", kind === "ranged" ? "targetAttackRanged" : "targetAttackMelee"]
     .flatMap((key) => mods?.[key] ?? []).map((mod) => ({ label: mod.label, value: finite(mod.value) }));
   if (token?.document?.hasStatusEffect?.("vulnerable") || actor?.statuses?.has("vulnerable") || actor?.system.status?.isVulnerable)
     result.push({ label: "SWADE.TargetVulnerable", value: 2 });
@@ -61,6 +61,7 @@ export function nativeAttackSnapshot(app, context = {}) {
   const actor = app.ctx.actor, item = app.ctx.item;
   const skill = context.skill ?? actor?.items?.find((entry) => entry.type === "skill" && entry.name === item?.system.actions?.trait);
   const kind = attackKind(item, skill);
+  if (!kind) return {skill, attribute: context.attribute};
   const target = context.target ?? [...(game.user.targets ?? [])][0];
   const mods = app.ctx.mods ?? [];
   const native = matchingMods(mods, context.incoming ?? incomingModifiers(target?.actor, kind, target));
@@ -75,7 +76,8 @@ export async function targetedForecasts(forecast, snapshot, targets = [...(game.
     && (!target.document?.hidden || game.user.isGM));
   if (!kind || !visible.length) return [forecast];
   const api = game.modules.get(SBE)?.active && game.modules.get(SBE)?.api;
-  const context = api?.traitAdjustment ? effectContext(api, forecast, snapshot?.saved) : null;
+  const context = api?.traitAdjustment && api.normalizeFlags && api.getFlags && api.collectRules
+    ? effectContext(api, forecast, snapshot?.saved) : null;
   // The native formula already contains these modifiers, including Better
   // Effects' pre-roll additions. Remove their enabled contributions once before
   // evaluating the current defender; never change the actual Roll or dialog.
@@ -91,7 +93,12 @@ export async function targetedForecasts(forecast, snapshot, targets = [...(game.
       effects = all.slice(attacker.length).filter((mod) => !ignored.some((entry) => sameMod(entry, mod)));
     }
     const native = incomingModifiers(target.actor, kind, target).filter((mod) => !(snapshot?.native ?? []).some((entry) => entry.ignore && sameMod(entry, mod)));
-    const tools = game.modules.get("swade-tools")?.active ? await defense(target.actor, kind) : [];
+    let tools = [];
+    if (!game.modules.get("swade-better-combat")?.active && game.modules.get("swade-tools")?.active) {
+      // The optional integration can fail to load on older Tools versions.
+      // Keep SWADE's prepared target defense available in those worlds.
+      try { tools = await defense(target.actor, kind); } catch { /* Use native defense. */ }
+    }
     const modifiers = [...native, ...effects];
     // Tools recognizes named edges independently of SWADE Active Effects.
     // An edge represented by an equivalent prepared effect counts once.

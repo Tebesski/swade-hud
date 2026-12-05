@@ -17,17 +17,9 @@
         "name": "Token distance",
         "hint": "After hovering a visible, non-adjacent token for 0.3 seconds, show its grid distance from your selected or remembered owned token. The thin line stays below the endpoint tokens and above intervening tokens. Enabled by default; applies immediately."
       },
-      "damageEstimate": {
-        "name": "Damage estimates",
-        "hint": "Show minimum and average damage in roll dialogs, including acing and enabled modifiers. Maximum appears only with No Acing checked. Values round down. Enabled by default; applies immediately."
-      },
       "successRates": {
         "name": "Success rates",
         "hint": "Show critical failure, failure, success, and raise probabilities. Targeted attacks use Parry for melee or TN 4 for ranged, including target defenses from SWADE, Better Effects, and Tools. Target numbers and defense details are only shown to GMs and the target's owner. Enabled by default; applies immediately."
-      },
-      "chatRollRange": {
-        "name": "Chat roll range",
-        "hint": "Show a red-to-green result bar above the dice in visible roll chat cards, from minimum to average. Values round down; results at or above average fill the bar. Enabled by default; applies immediately."
       }
     },
     "tabs": {
@@ -258,9 +250,6 @@
       "ConeTemplate_25c64e974f": "Cone Template",
       "Stream_1eec3071dd": "Stream",
       "StreamTemplate_b8c7d81785": "Stream Template",
-      "Rangeunavailableforthisformula_ce08f3013c": "Range unavailable for this formula",
-      "Rollresultrelativetoitsrange_1b75b22a31": "Roll result relative to its range",
-      "Withraise_90d83d4945": "With raise",
       "Estimateunavailableforthisformula_0f5f91f7aa": "Estimate unavailable for this formula",
       "Previewtargetnumber_02545ee211": "Preview target number",
       "Previewtargetnumberthisdoesnot_4fad634b42": "Preview target number; this does not modify the roll.",
@@ -384,19 +373,12 @@
       "NoPowerPointscastingpenalty_4279deb48f": "No Power Points casting penalty",
       "PowerPointcost_f86ba667c7": "Power Point cost",
       "Bestshotinvolley_000f8c9311": "Best shot in volley",
-      "Damageestimate_5855387168": "Damage estimate",
-      "Acingmakesthisrangeopenended_a07ce710ce": "Acing makes this range open-ended. Average includes aces.",
-      "Includescurrentlyenableddiceandmodifiers_9dd4153fce": "Includes currently enabled dice and modifiers.",
-      "Averageestimatedfrom32768local_eddf20e337": " Average estimated from 32,768 local samples.",
       "Successrate_49da60f8a2": "Success rate",
       "CritFail_1285ad3d44": "Crit Fail*",
       "CritFail_c4b1523d74": "Crit Fail",
       "Fail_09230b3dbc": "Fail",
       "Success_c88a0b9074": "Success",
       "Raise_0fd3685adc": "Raise",
-      "tokenDistance_022ff0b703": "tokenDistance",
-      "damageEstimate_7eb63a200e": "damageEstimate",
-      "successRates_d35bcbd1bb": "successRates",
       "Attributes_4b0ed88f7d": "Attributes",
       "Skills_66d0f523a3": "Skills",
       "rollAtt_811178a407": "rollAtt",
@@ -473,7 +455,20 @@
       "Roll_4464105f25": "Roll",
       "Attack_4cd548f3cc": "Attack",
       "Opposewith_7ef5ec8bec": "Oppose with",
-      "Holdingbreathfor_0c91df435c": "Holding breath for"
+      "Holdingbreathfor_0c91df435c": "Holding breath for",
+      "ParryCoverTooltip": "Parry · Left-click for Cover · Right-click for a temporary modifier",
+      "NearTotalCover": "Near Total Cover",
+      "RemoveCover": "Remove Cover",
+      "Defend": "Defend",
+      "BreakFree": "Break Free",
+      "BreakFreeOneTarget": "Target one grappler or clear your targets.",
+      "BreakFreeNeedsEffects": "Enable SWADE Better Effects to resolve an opposed Break Free roll.",
+      "BreakFreeWrongGrappler": "Target the actor who is grappling you.",
+      "BreakFreeEntangled": "Break Free succeeded. The victim is now Entangled.",
+      "BreakFreeReleased": "Break Free succeeded. The victim is free.",
+      "Grappler": "Grappler",
+      "Grappled": "Grappled",
+      "GrappleIncomplete": "Couldn't create both grapple effects."
     }
   }
 }

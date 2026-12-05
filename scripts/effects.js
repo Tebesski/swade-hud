@@ -3,6 +3,56 @@ import { ATTRIBUTES, localize, statusDefinition, statusDefinitions } from "./swa
 
 const SHOW_ICON_ALWAYS = globalThis.CONST?.ACTIVE_EFFECT_SHOW_ICON?.ALWAYS ?? 2;
 
+const COVER_LEVELS = [
+  ["light", "SWADE.Cover.Light", -2],
+  ["medium", "SWADE.Cover.Medium", -4],
+  ["heavy", "SWADE.Cover.Heavy", -6],
+  ["near-total", "swade-hud.UI.NearTotalCover", -8],
+];
+const coverDialogs = new WeakMap();
+
+export function showCoverDialog(actor) {
+  if (!actor?.isOwner) return;
+  if (coverDialogs.has(actor)) return coverDialogs.get(actor);
+  const operation = chooseCover(actor).finally(() => coverDialogs.delete(actor));
+  coverDialogs.set(actor, operation);
+  return operation;
+}
+
+async function chooseCover(actor) {
+  const managedCover = () => actor.effects.find(effect => effect.flags?.["swade-hud"]?.coverLevel);
+  const currentLevel = managedCover()?.flags["swade-hud"].coverLevel;
+  const buttons = COVER_LEVELS.map(([action, key, value]) => ({
+    action, label: `${sbsI18n(key)} (−${Math.abs(value)})`,
+    default: action === currentLevel,
+  }));
+  if (currentLevel) buttons.push({action: "remove", label: sbsI18n("swade-hud.UI.RemoveCover")});
+  const choice = await foundry.applications.api.DialogV2.wait({
+    classes: ["swade-hud-cover-dialog"],
+    position: {width: "auto"},
+    window: {title: localize("SWADE.Cover._name", "Cover") + " · " + actor.name},
+    buttons, rejectClose: false,
+  });
+  if (!actor.isOwner) return;
+  const existing = managedCover();
+  if (choice === "remove") return existing?.delete();
+  const level = COVER_LEVELS.find(([id]) => id === choice);
+  if (!level) return;
+  const [, key, value] = level;
+  const name = sbsI18n(key);
+  const changes = [{key: "system.stats.globalMods.targetAttackRanged", type: "add", value, phase: "initial"}];
+  const tags = [choice + "-cover"];
+  if (existing) return existing.update({
+    name, disabled: false, "system.changes": changes,
+    "flags.swade-hud.coverLevel": choice, "flags.swade-better-effects.tags": tags,
+  });
+  return actor.createEmbeddedDocuments("ActiveEffect", [{
+    name, type: "base", img: statusDefinition("cover")?.img ?? "systems/swade/assets/icons/status/status_cover.svg",
+    statuses: ["cover"], showIcon: SHOW_ICON_ALWAYS, transfer: false, system: {changes},
+    flags: {"swade-hud": {coverLevel: choice}, "swade-better-effects": {tags}},
+  }]);
+}
+
 export function registerMountedStatus() {
   if (statusDefinition("mounted")) return;
   const mounted = {id: "mounted", name: sbsI18n("swade-hud.UI.Mounted_81f39eb58b"), img: "icons/tools/smithing/horseshoe-steel-grey.webp",
@@ -37,16 +87,17 @@ function action(parent, name, glyph, label) {
 export function actorEffects(actor) {
   if (!actor?.isOwner) return [];
   const effects = actor?.allApplicableEffects ? Array.from(actor.allApplicableEffects()) : Array.from(actor?.effects ?? []);
-  return [...new Map(effects.filter((effect) => effect.type !== "modifier")
+  return [...new Map(effects.filter((effect) => effect.type !== "modifier" &&
+      (globalThis.game?.user?.isGM || !effect.flags?.["swade-better-effects"]?.hideFromPlayers))
     .map((effect) => [effect.uuid ?? effect.id, effect])).values()]
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 export function activeEffects(actor) {
   const neverShowIcon = globalThis.CONST?.ACTIVE_EFFECT_SHOW_ICON?.NEVER ?? 0;
   return actorEffects(actor).filter((effect) => (effect.showIcon !== neverShowIcon || effect.flags?.["swade-hud"]?.showInEffectPanels === true)
-    && (!effect.flags?.["swade-better-mounts-and-vehicles"]?.binding ||
-      game.modules.get("swade-better-mounts-and-vehicles")?.api?.sourceToken?.(actor)?.uuid === effect.flags["swade-better-mounts-and-vehicles"].binding.rider)
-    && !effect.statuses?.has("incapacitated") && !effect.statuses?.has(CONFIG.specialStatusEffects.DEFEATED)
+    && (!effect.flags?.["swade-better-mounts"]?.binding ||
+      game.modules.get("swade-better-mounts")?.api?.sourceToken?.(actor)?.uuid === effect.flags["swade-better-mounts"].binding.rider)
+    && !effect.statuses?.has(CONFIG.specialStatusEffects.DEFEATED)
     && effect.active !== false && !effect.disabled && !effect.isSuppressed);
 }
 
@@ -239,9 +290,9 @@ export function showTimedStatusDialog(actor, statusId, token) {
   const id = "swade-hud-status-duration-" + (++nextTimedStatusDialog);
   const label = node("label", "", sbsI18n("swade-hud.UI.Duration_4fc52a3c4c")); label.htmlFor = id;
   const duration = node("input");
-  Object.assign(duration, { id, name: sbsI18n("swade-hud.UI.duration_caa79af4db"), type: "number", min: "1", step: "1", required: true, autofocus: true });
+  Object.assign(duration, { id, name: "duration", type: "number", min: "1", step: "1", required: true, autofocus: true });
   duration.setAttribute("value", "1");
-  const units = node("select"); units.name = sbsI18n("swade-hud.UI.units_c981a30c0e"); units.setAttribute("aria-label", sbsI18n("swade-hud.UI.Durationunits_b249354e44"));
+  const units = node("select"); units.name = "units"; units.setAttribute("aria-label", sbsI18n("swade-hud.UI.Durationunits_b249354e44"));
   for (const [value, name] of [["rounds", sbsI18n("swade-hud.UI.Rounds_e9af9cdec8")], ["minutes", sbsI18n("swade-hud.UI.Minutes_4f846a84e7")], ["hours", sbsI18n("swade-hud.UI.Hours_21e8492938")]]) {
     const option = node("option", "", name); option.value = value; units.append(option);
   }
@@ -318,6 +369,7 @@ export class EffectPanels {
   hoverTimer = null;
   tooltipPanel = null;
   tooltipObserver = null;
+  durations = new Map();
 
   constructor(report) { this.report = report; }
   bindListTooltip(actor, row, panel) {
@@ -354,8 +406,7 @@ export class EffectPanels {
     else this.scheduleHide();
   }
   hideListTooltip() { if (this.tooltipPanel) this.hideTooltip(); }
-  buildDock(root, actor) {
-    const effects = activeEffects(actor);
+  buildDock(root, actor, effects = activeEffects(actor)) {
     if (!effects.length) return;
     const container = node("div");
     container.dataset.panel = "effects";
@@ -364,12 +415,12 @@ export class EffectPanels {
     container.append(article);
     root.append(container);
   }
-  renderSidebar(actor) {
+  renderSidebar(actor, effects = activeEffects(actor)) {
     this.hideTooltip();
+    this.durations.clear();
     this.actor = actor ?? null;
     this.element?.remove();
     this.element = null;
-    const effects = activeEffects(actor);
     if (!effects.length) return;
     const panel = node("article", "swade-hud-element");
     panel.id = "swade-hud-effects-panel";
@@ -381,6 +432,10 @@ export class EffectPanels {
       document.body.append(panel);
     }
     this.element = panel;
+  }
+  durationsChanged(snapshot = this.durations) {
+    for (const [effect, label] of snapshot) if (effectDuration(effect).label !== label) return true;
+    return false;
   }
   effectElement(actor, effect, location) {
     const entry = node("div", "effect-item");
@@ -396,6 +451,7 @@ export class EffectPanels {
     const image = node("div", "icon" + (aura ? " aura" : ""));
     image.style.backgroundImage = "url(" + JSON.stringify(effect.img || "icons/svg/aura.svg") + ")";
     const duration = effectDuration(effect);
+    if (location === "sidebar" && Number.isFinite(effect.duration?.value)) this.durations.set(effect, duration.label);
     if (duration.badge) {
       const wrapper = node("div", "value-wrapper");
       const value = node("div", "value");

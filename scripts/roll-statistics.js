@@ -4,6 +4,7 @@ import {t as sbsI18n} from "./i18n.mjs";
 const EPSILON = 1e-12;
 const MAX_WORK = 600000;
 const cache = new Map();
+class AnalysisLimit extends Error {}
 const point = (value, probability = 1) => new Map([[value, probability]]);
 const add = (map, value, probability) => map.set(value, (map.get(value) ?? 0) + probability);
 
@@ -69,12 +70,12 @@ export function parseFormula(input) {
 function compare(value, comparison, target) {
   return ({ "=": value === target, "<": value < target, ">": value > target, "<=": value <= target, ">=": value >= target })[comparison ?? "="];
 }
-function operation(op, a, b) {
-  return ({ "+": () => a + b, "-": () => a - b, "*": () => a * b, "/": () => a / b, "%": () => a % b, "^": () => a ** b, "**": () => a ** b })[op]();
-}
+const operations = { "+": (a, b) => a + b, "-": (a, b) => a - b, "*": (a, b) => a * b,
+  "/": (a, b) => a / b, "%": (a, b) => a % b, "^": (a, b) => a ** b, "**": (a, b) => a ** b };
+const operation = (op, a, b) => operations[op](a, b);
 function calculate(root, forced = new Map()) {
   let work = 0;
-  const spend = () => { if (++work > MAX_WORK) throw Error(sbsI18n("swade-hud.UI.Formulaexceedsexactanalysislimits_03e2ca0942")); };
+  const spend = () => { if (++work > MAX_WORK) throw new AnalysisLimit(); };
   const combine = (a, b, fn) => {
     const result = new Map();
     for (const [x, px] of a) for (const [y, py] of b) { spend(); const value = fn(x, y); if (!Number.isFinite(value)) throw Error(sbsI18n("swade-hud.UI.Nonfinitearithmetic_6126e807a0")); add(result, value, px * py); }
@@ -116,7 +117,7 @@ function calculate(root, forced = new Map()) {
   };
   function evaluate(node) {
     if (node.kind === "number") return point(node.value);
-    if (node.kind === "binary") return combine(evaluate(node.left), evaluate(node.right), (a, b) => operation(node.op, a, b));
+    if (node.kind === "binary") return combine(evaluate(node.left), evaluate(node.right), operations[node.op]);
     if (node.kind === "pool") return select(node.rolls.map(evaluate), node.modifiers);
     if (node.kind === "function") {
       if (["min", "max"].includes(node.name)) return node.args.map(evaluate).reduce((a, b) => combine(a, b, Math[node.name]));
@@ -263,9 +264,7 @@ function limits(root, entries) {
   return [Math.min(...local), Math.max(...local)];
 }
 
-export function rollStatistics(formula, { trait = false, target = 4, bestShot = false } = {}) {
-  const key = JSON.stringify([formula, trait, target, bestShot]);
-  if (cache.has(key)) return cache.get(key);
+function analyze(formula, trait, bestShot) {
   try {
     const root = parseFormula(formula);
     if (bestShot) {
@@ -276,7 +275,7 @@ export function rollStatistics(formula, { trait = false, target = 4, bestShot = 
     let distribution, sampled = false;
     try { distribution = calculate(root); }
     catch (error) {
-      if (trait || !error.message.includes("exact analysis limits")) throw error;
+      if (trait || !(error instanceof AnalysisLimit)) throw error;
       distribution = sampledDistribution(root, formula); sampled = true;
     }
     const mass = [...distribution.values()].reduce((a, b) => a + b, 0);
@@ -294,41 +293,50 @@ export function rollStatistics(formula, { trait = false, target = 4, bestShot = 
         for (const [value, p] of calculate(root, new Map(dice.map((die, i) => [die.id, ones[i]])))) add(critical, value, p);
       }
     }
-    const outcomes = [0, 0, 0, 0, 0];
+    let critMass = 0, total = 0, ordinary = 0;
+    const totals = [], ordinaryTotals = [];
     for (const [value, probability] of entries) {
       const crit = Math.min(probability, critical.get(value) ?? 0);
-      outcomes[0] += crit;
-      outcomes[value < target ? 1 : value < target + 4 ? 2 : value < target + 8 ? 3 : 4] += probability - crit;
+      critMass += crit;
+      total += probability;
+      ordinary += probability - crit;
+      totals.push(total / mass);
+      ordinaryTotals.push(ordinary / mass);
     }
-    const result = { minimum, maximum, average, outcomes: outcomes.map((p) => Math.max(0, p / mass)),
-      cdf: (value) => entries.reduce((p, [v, probability]) => p + (v <= value ? probability : 0), 0) / mass,
-      coordinateCDF: (value) => {
-        let cumulative = 0, previousValue = entries[0][0], previous = 0;
-        for (const [v, p] of entries) {
-          cumulative += p;
-          if (value <= v) return (v === previousValue ? cumulative : previous + (cumulative - previous) * (value - previousValue) / (v - previousValue)) / mass;
-          previousValue = v; previous = cumulative;
-        }
-        return 1;
-      },
-      unbounded: ![minimum, maximum].every(Number.isFinite), approximate: sampled, formula };
     if (!Number.isFinite(average) || Number.isNaN(minimum) || Number.isNaN(maximum)) throw Error(sbsI18n("swade-hud.UI.Invalidstatistics_bafe4dac4a"));
-    if (cache.size >= 96) cache.delete(cache.keys().next().value);
-    cache.set(key, result);
-    return result;
-  } catch { if (cache.size >= 96) cache.delete(cache.keys().next().value); cache.set(key, null); return null; }
+    const cumulative = (value, sums, inclusive) => {
+      let low = 0, high = entries.length;
+      while (low < high) {
+        const center = (low + high) >>> 1;
+        const roll = entries[center][0];
+        if (roll < value || (inclusive && roll === value)) low = center + 1;
+        else high = center;
+      }
+      return sums[low - 1] ?? 0;
+    };
+    return {
+      summary: { minimum, maximum, average, cdf: value => cumulative(value, totals, true),
+        unbounded: ![minimum, maximum].every(Number.isFinite), approximate: sampled, formula },
+      below: value => cumulative(value, ordinaryTotals, false),
+      crit: critMass / mass,
+      ordinary: ordinary / mass,
+    };
+  } catch { return null; }
 }
 
-export function rangePosition(statistics, value) {
-  if (!Number.isFinite(value)) return 0;
-  const { minimum, maximum, average } = statistics;
-  if (minimum === maximum) return 0.5;
-  if (!Number.isFinite(maximum) || !Number.isFinite(minimum)) {
-    const middle = statistics.coordinateCDF(average);
-    const low = Number.isFinite(minimum) ? statistics.cdf(minimum) : 0;
-    const p = statistics.coordinateCDF(value);
-    return Math.max(0, Math.min(1, p <= middle ? 0.5 * (p - low) / (middle - low || 1) : 0.5 + 0.5 * (p - middle) / (1 - middle || 1)));
+export function rollStatistics(formula, { trait = false, target = 4, bestShot = false } = {}) {
+  // A different target only changes where the cumulative distribution is read.
+  const key = JSON.stringify([formula, trait, bestShot]);
+  if (!cache.has(key)) {
+    if (cache.size >= 96) cache.delete(cache.keys().next().value);
+    cache.set(key, analyze(formula, trait, bestShot));
   }
-  return Math.max(0, Math.min(1, value <= average ? 0.5 * (value - minimum) / (average - minimum || 1)
-    : 0.5 + 0.5 * (value - average) / (maximum - average || 1)));
+  const analysis = cache.get(key);
+  if (!analysis) return null;
+  if (analysis.target === target) return analysis.result;
+  const fail = analysis.below(target), success = analysis.below(target + 4), raise = analysis.below(target + 8);
+  const outcomes = [analysis.crit, fail, success - fail, raise - success, analysis.ordinary - raise];
+  analysis.target = target;
+  analysis.result = { ...analysis.summary, outcomes };
+  return analysis.result;
 }

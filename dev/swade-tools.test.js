@@ -28,11 +28,11 @@ describe("optional SWADE Tools roll integration", () => {
       swade:{itemChatCardHelper:{handleAction:named("native","item")}} };
   });
 
-  it("keeps Tools dialogs off and the four optional insights on by default",()=>{
+  it("keeps Tools dialogs off and registers the remaining HUD settings",()=>{
     const registrations=[];
     game.settings.register=(...args)=>registrations.push(args);
     registerSettings();
-    assert.equal(registrations.length,7);
+    assert.equal(registrations.length,5);
     const [namespace,key,config]=registrations[0];
     assert.equal(namespace,MODULE_ID);assert.equal(key,SWADE_TOOLS_SETTING);
     assert.equal(config.default,true);assert.equal(config.config,true);
@@ -42,7 +42,7 @@ describe("optional SWADE Tools roll integration", () => {
     assert.equal(globalKey,SWADE_TOOLS_GLOBAL_SETTING);assert.equal(globalConfig.default,false);
     assert.equal(globalConfig.scope,"client");assert.equal(globalConfig.requiresReload,false);
     for(const [namespace,key,setting] of registrations.slice(2)) {
-      assert.equal(namespace,MODULE_ID);assert.ok(["tokenDistance","damageEstimate","successRates","chatRollRange","fixTargetedDamageSoak"].includes(key));
+      assert.equal(namespace,MODULE_ID);assert.ok(["tokenDistance","successRates","fixTargetedDamageSoak"].includes(key));
       assert.equal(setting.default,true);assert.equal(setting.config,true);assert.equal(setting.scope,"client");assert.equal(setting.requiresReload,false);
     }
   });

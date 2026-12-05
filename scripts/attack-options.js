@@ -20,7 +20,7 @@ const styles = ["wild", "desperate2", "desperate4"];
 
 export function attackOptions(actor) {
   const available = options.filter(option => (!option.mounted || hasStatus(actor, "mounted")
-    || game.modules.get("swade-better-mounts-and-vehicles")?.api?.rideOf?.(game.modules.get("swade-better-mounts-and-vehicles").api.sourceToken(actor))?.mode === "ride")
+    || game.modules.get("swade-better-mounts")?.api?.rideOf?.(game.modules.get("swade-better-mounts").api.sourceToken(actor))?.mode === "ride")
     && (!option.edges || findEdge(actor, ...option.edges)));
   if (attackOptionState(actor, "nonlethal")) {
     available.push({id: "flatBlade", label: sbsI18n("swade-hud.UI.Flatofblade_301dfec79f"), help: sbsI18n("swade-hud.UI.Apply1toFightingwhenusing_08f3b56213")});
@@ -132,7 +132,7 @@ export async function withWeaponRoll(actor, item, kind, modes, mods, execute) {
     .map(name => [name, Hooks.on(name, mark)]);
   try {
     const roll = await execute();
-    if (roll && kind === "attack" && resolvedModes(data, roll).wild && !data.wildFromEffect) {
+    if (!game.modules.get("swade-better-combat")?.active && roll && kind === "attack" && resolvedModes(data, roll).wild && !data.wildFromEffect) {
       await applyTimedStatus(actor, "vulnerable", 1, "rounds");
     }
     return roll;
@@ -148,7 +148,7 @@ export function decorateWeaponMessage(message, _data, _options, userId) {
   if (!data) return;
   const modes = resolvedModes(data, roll);
   const update = {"flags.swade-hud.weaponOptions": {...data, modes}};
-  if (data.kind === "attack" && game.modules.get("swade-tools")?.active) {
+  if (data.kind === "attack" && !game.modules.get("swade-better-combat")?.active && game.modules.get("swade-tools")?.active) {
     if (modes.wild && !data.wildFromEffect) update["flags.swade-tools.wildattack"] = 1;
     else if (modes.desperate2 || modes.desperate4) update["flags.swade-tools.desperateattack"] = modes.desperate4 ? 4 : 2;
   }
@@ -166,7 +166,7 @@ export function renderWeaponMessage(message, html, useItem) {
   summary.textContent = labels.join(" · ");
   if (data.kind === "damage" && data.modes.nonlethal) summary.append(sbsI18n("swade-hud.UI.OnIncapacitationunconsciousfor1d6hours_02b1d8cb1b"));
   const item = foundry.utils.fromUuidSync(data.itemUuid);
-  if (data.kind === "attack" && item?.actor?.isOwner && item.system.damage) {
+  if (data.kind === "attack" && !message.flags?.["swade-better-combat"]?.attack?.targets?.length && item?.actor?.isOwner && item.system.damage) {
     const damage = document.createElement("button");
     damage.type = "button";
     damage.textContent = sbsI18n("swade-hud.UI.Rolldamagewiththeseoptions_a9c6c53132");

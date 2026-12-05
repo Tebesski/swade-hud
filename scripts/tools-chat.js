@@ -64,7 +64,7 @@ function nativeAttackTargets(context, targets) {
 }
 
 export async function withToolsChatCard(context, execute) {
-  const tools = game.modules?.get("swade-tools")?.active;
+  const tools = !game.modules?.get("swade-better-combat")?.active && game.modules?.get("swade-tools")?.active;
   const grab = isGrapple(context.item) && context.action === "formula";
   if ((!tools && !grab) || !globalThis.Hooks?.on) return execute();
   const handlers = [];
@@ -128,7 +128,7 @@ export function decorateToolsChatMessage(message, _data, _options, userId) {
   if (marker.grab) message.updateSource({ "flags.swade-hud.grapple": {
     targetUuid: targets.length === 1 ? targets[0].document?.uuid ?? null : null,
   } });
-  if (!game.modules?.get("swade-tools")?.active) return;
+  if (game.modules?.get("swade-better-combat")?.active || !game.modules?.get("swade-tools")?.active) return;
   const attack = attackContexts.get(marker.nativeAttackContext);
   const nativeAttack = attack && nativeAttackTargets(attack, targets);
   if (nativeAttack) message.updateSource({"flags.swade-hud.nativeAttack": nativeAttack});

@@ -3,8 +3,10 @@ import { powerTemplates, placePowerTemplate, isBoostLowerTrait, powerCostPresent
 import { ATTRIBUTES, localize, rollSkill, useItem } from "./swade.js";
 import { basicActionLabel, COMMON_SKILL_ACTIONS, commonSkillActionLabel, isOpposedAction, rollCommonSkillAction } from "./basic-actions.js";
 
+import {isRedundantSingleShot, shortcutAmmoRow, shortcutChargeRow, weaponActionLabel, weaponFiringOptions} from "./weapon-actions.js";
+
 // Include the base trait action as well as the item's configured alternatives.
-export function itemShortcutActions(actor, item) {
+export function itemShortcutActions(actor, item, { includeResistance = false } = {}) {
   const actions = item.system.actions;
   if (!actions) return [];
   const traitLabel = (name) => {
@@ -21,17 +23,19 @@ export function itemShortcutActions(actor, item) {
     result.push({ key: "formula", label: basicActionLabel(item) + " (" + traitLabel(actions.trait) + ")", icon: "fa-dice" });
   }
   for (const [key, action] of Object.entries(actions.additional ?? {})) {
-    if (!action || !["trait", "damage", "macro"].includes(action.type) || isOpposedAction(action)) continue;
-    const trait = action.type === "trait" ? traitLabel(action.override || actions.trait) : "";
-    result.push({ key, label: (action.name || key) + (trait ? " (" + trait + ")" : ""),
+    if (!action || isRedundantSingleShot(item, action)
+      || !["trait", "damage", "macro", ...(includeResistance ? ["resist"] : [])].includes(action.type)
+      || (!includeResistance && isOpposedAction(action))) continue;
+    const trait = ["trait", "resist"].includes(action.type) ? traitLabel(action.override || actions.trait) : "";
+    result.push({ key, label: weaponActionLabel(item, key, action) + (trait ? " (" + trait + ")" : ""),
       icon: action.type === "damage" ? "fa-burst" : "fa-play" });
   }
   return result;
 }
 
 // Retain PF2e HUD's item-summary button group; use SWADE's configured actions.
-export function renderItemActions(actor, item, refresh, { compact = false } = {}) {
-  const usable = compact && item.type === "consumable"
+export function renderItemActions(actor, item, refresh, { compact = false, configuredOnly = false, attackOnly = false } = {}) {
+  const usable = !configuredOnly && compact && item.type === "consumable"
     ? game.modules.get("swade-better-usables")?.api?.getShortcutControls?.(item)
     : null;
   const group = document.createElement("div");
@@ -46,10 +50,16 @@ export function renderItemActions(actor, item, refresh, { compact = false } = {}
     group.append(destination);
   };
   const system = item.system;
+  const combat = game.modules.get("swade-better-combat")?.api;
+  const managesAmmo = combat?.canManageAmmo?.(item);
+  const managesCharge = combat?.canManageCharge?.(item);
+  const charge = compact && !attackOnly && !configuredOnly ? shortcutChargeRow(item, managesCharge) : null;
+  if (charge) group.append(charge);
   const reloadLabel = Number(system.shots) > 0 && system.currentShots != null && system.currentShots !== "" && Number.isFinite(Number(system.currentShots))
     ? "Reload (" + system.currentShots + " / " + system.shots + ")" : sbsI18n("swade-hud.UI.Reload_bdc090ec61");
-  const extra = Object.entries(system.actions?.additional ?? {}).filter(([,action]) =>
-    !(isBoostLowerTrait(item) && (action.type === "resist" || /^resist$/i.test(action.name ?? ""))));
+  const {modes, hiddenKeys} = weaponFiringOptions(item);
+  const extra = attackOnly ? [] : Object.entries(system.actions?.additional ?? {}).filter(([key, action]) =>
+    !hiddenKeys.has(key) && !(isBoostLowerTrait(item) && (action.type === "resist" || /^resist$/i.test(action.name ?? ""))));
   const throwing = item.type === "weapon" ? extra.find(([,action]) =>
     action.type === "trait" && /throw/i.test(action.name ?? "")) : null;
   const damage = String(system.damage ?? "").replace(/@str\b/g, "Strength");
@@ -72,7 +82,12 @@ export function renderItemActions(actor, item, refresh, { compact = false } = {}
     destination.append(el);
     return el;
   };
-  if (usable) {
+  if (configuredOnly) {
+    for (const action of itemShortcutActions(actor, item, {includeResistance: true})) {
+      const configured = item.system.actions.additional?.[action.key];
+      button(configured ? weaponActionLabel(item, action.key, configured) : item.name, action.icon, action.key);
+    }
+  } else if (usable) {
     row("usable-actions");
     for (const action of usable.actions) {
       button(action.label, action.icon, action.key).disabled = action.disabled;
@@ -85,45 +100,49 @@ export function renderItemActions(actor, item, refresh, { compact = false } = {}
     }
   } else if (item.type === "skill") {
     row("skill-roll-action");
-    button(sbsI18n("swade-hud.UI.Roll_4464105f25"), "fa-dice", sbsI18n("swade-hud.UI.roll_acfe1fecda"));
+    button(sbsI18n("swade-hud.UI.Roll_4464105f25"), "fa-dice", "roll");
     row("skill-common-actions");
     for (const kind of Object.keys(COMMON_SKILL_ACTIONS)) {
       button(commonSkillActionLabel(kind), "", kind);
     }
   } else if (item.type === "weapon") {
+    const ammo = compact && !attackOnly && managesAmmo ? shortcutAmmoRow(item, true) : null;
+    if (ammo) group.append(ammo);
     row("attack-actions");
     button(sbsI18n("swade-hud.UI.Attack_4cd548f3cc"), "fa-sword", "formula");
-    if (compact && system.hasReloadButton) button(reloadLabel, "fa-rotate", sbsI18n("swade-hud.UI.reload_4027f51541"));
-    if (damage && !compact) button("Damage: " + damage, "fa-burst", sbsI18n("swade-hud.UI.damage_6f5a5c61cc"));
+    if (!ammo && !attackOnly && compact && (managesAmmo || system.hasReloadButton)) button(managesAmmo ? "Ammo" : reloadLabel, "fa-rotate", "reload");
+    if (!attackOnly && damage && !compact) button("Damage: " + damage, "fa-burst", "damage");
     if (throwing) {
-      button("Throw" + (system.range ? " (" + system.range + ")" : ""), "fa-bullseye", throwing[0],
+      const label = "Throw" + (system.range ? " (" + system.range + ")" : "");
+      button(weaponActionLabel(item, throwing[0], {...throwing[1], name: label}), "fa-bullseye", throwing[0],
         { title: throwing[1].name + (system.range ? " · Range " + system.range : "") });
-    } else if (/\bathletics\b/i.test(system.actions?.trait ?? "") && system.range) {
+    } else if (!attackOnly && /\bathletics\b/i.test(system.actions?.trait ?? "") && system.range) {
       button("Throw (" + system.range + ")", "fa-bullseye", "formula", { title: "Range " + system.range });
     }
-    if (!compact && system.hasReloadButton) button(reloadLabel, "fa-rotate", sbsI18n("swade-hud.UI.reload_4027f51541"));
+    if (!attackOnly && !compact && (managesAmmo || system.hasReloadButton)) button(managesAmmo ? "Ammo" : reloadLabel, "fa-rotate", "reload");
   } else if (item.type === "power") {
     row("cast-actions");
     button((compact ? sbsI18n("swade-hud.UI.Cast_4f9319edf0") : sbsI18n("swade-hud.UI.Castpower_475529669f")) + powerCostPresentation(item, actor).text + ")", "fa-wand-magic-sparkles", "formula");
-    if (damage) button("Damage: " + damage, "fa-burst", sbsI18n("swade-hud.UI.damage_6f5a5c61cc"));
+    if (damage) button("Damage: " + damage, "fa-burst", "damage");
     const templates = powerTemplates(item);
     if (templates.length) row("template-actions");
     for (const template of templates) {
-      button((compact ? "" : sbsI18n("swade-hud.UI.Place_8ea753e07d")) + template.label, "fa-ruler-combined", sbsI18n("swade-hud.UI.template_5cde0f1298"), { title: template.title, preset: template.preset });
+      button((compact ? "" : sbsI18n("swade-hud.UI.Place_8ea753e07d")) + template.label, "fa-ruler-combined", "template", { title: template.title, preset: template.preset });
     }
   } else {
     row("additional-actions");
     for (const action of itemShortcutActions(actor, item)) button(action.label, action.icon, action.key);
   }
-  if (["weapon", "power"].includes(item.type)) {
-    if (extra.some(([key]) => key !== throwing?.[0])) row("additional-actions");
+  if (!configuredOnly && ["weapon", "power"].includes(item.type)) {
+    if (modes.length || extra.some(([key]) => key !== throwing?.[0])) row("additional-actions");
+    for (const mode of modes) button(mode.label, "fa-play", mode.key);
     for (const [key,action] of extra) {
       if (key === throwing?.[0]) continue;
-      button(action.name || key, action.type === "damage" ? "fa-burst" : "fa-play", key);
+      button(weaponActionLabel(item, key, action), action.type === "damage" ? "fa-burst" : "fa-play", key);
     }
-    if (compact && item.type === "weapon" && damage) {
+    if (!attackOnly && compact && item.type === "weapon" && damage) {
       row("damage-actions");
-      button("Damage: " + damage, "fa-burst", sbsI18n("swade-hud.UI.damage_6f5a5c61cc"));
+      button("Damage: " + damage, "fa-burst", "damage");
     }
   }
   group.addEventListener("click", async (event) => {
@@ -139,7 +158,9 @@ export function renderItemActions(actor, item, refresh, { compact = false } = {}
         if (target.dataset.popupAction === "roll") await rollSkill(actor, item.id);
         else await rollCommonSkillAction(actor, item, target.dataset.popupAction);
       } else if (target.dataset.preset) await placePowerTemplate(target.dataset.preset, item);
-      else await useItem(actor, item, target.dataset.popupAction, event, { castCard: true });
+      else if (managesAmmo && target.dataset.popupAction === "reload") await combat.openReload(item);
+      else if (managesCharge && target.dataset.popupAction === "charges") await combat.openChargeManager(item);
+      else await useItem(actor, item, target.dataset.popupAction, event, {castCard: true});
       await refresh();
     } catch (error) {
       console.error("SWADE HUD", error);

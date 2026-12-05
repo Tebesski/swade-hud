@@ -198,7 +198,7 @@ class FixtureStatusEffect {
   }
   static getEffectStart() { return { time: game.time.worldTime, combat: null, combatant: null, initiative: null, round: null, turn: null }; }
 }
-globalThis.CONFIG = { ux: { ContextMenu: FixtureContextMenu }, statusEffects: ["shaken","distracted","vulnerable","stunned","incapacitated","prone"].map((id) => ({
+globalThis.CONFIG = { ux: { ContextMenu: FixtureContextMenu }, specialStatusEffects: {DEFEATED: "dead"}, statusEffects: ["shaken","distracted","vulnerable","stunned","incapacitated","prone"].map((id) => ({
   id, name: id[0].toUpperCase() + id.slice(1), img: "icons/svg/aura.svg",
 })), ActiveEffect: { documentClass: FixtureStatusEffect }, Token: { prototypeSheetClass: class {
   constructor(options) { this.options=options; }
@@ -222,6 +222,7 @@ const actor = {
     return data.map((entry, index) => {
       const effect = addEffect("temporary-" + calls.length + "-" + index, entry.name, actor, entry.system, "", entry.duration);
       Object.assign(effect, entry);
+      if (entry.statuses) effect.statuses = new Set(entry.statuses);
       actor.system.stats.size += sizeContribution(effect);
       hud.schedule();
       return effect;
@@ -252,6 +253,7 @@ actor.prototypeToken = { name: actor.name, parent: actor };
 function item(id, name, type, system, img = "icons/svg/sword.svg") {
   const doc = { id, uuid: "Actor.Ada.Item." + id, documentName: "Item", name, type, system, img, sort: itemList.length,
     parent: actor, actor, modifier: 0,
+    getFlag: (scope, key) => doc.flags?.[scope]?.[key],
     sheet: { render: () => record("itemSheet", id) },
     show: async () => record("itemChat", id),
     consume: async () => record("consume", id),
@@ -350,7 +352,8 @@ documents.set(actor.uuid, actor);
 const token = { id:"TokenAda", name:actor.name, actor,
   document:{uuid:"Scene.preview.Token.TokenAda",name:actor.name,actor,isOwner:true,width:1,height:1,disposition:0,texture:{src:actor.img},
     update:async(data)=>{record("tokenUpdate",data);Object.assign(token.document,data);hud.schedule();}} };
-globalThis.canvas = { scene:{id:"preview"}, tokens:{controlled:[token],placeables:[token]} };
+globalThis.canvas = { scene:{id:"preview"}, tokens:{controlled:[token],placeables:[token],
+  get(id) { return this.placeables.find(token => token.id === id); }} };
 documents.set(token.document.uuid,token.document);
 
 const hotbar = document.createElement("aside");
@@ -430,6 +433,11 @@ document.querySelector("#checks").onclick = async (event) => {
   };
   try {
     assert("Reference dock grid", getComputedStyle(hud.element).display === "grid");
+    const nativeButton = hotbar.querySelector('[data-direction="1"]');
+    nativeButton.focus();
+    hud.render();
+    assert("HUD refresh preserves native hotbar focus", document.activeElement === nativeButton);
+    nativeButton.blur();
     assert("18 shortcut cells", hud.element.querySelectorAll(".shortcut").length === 18);
     if (!hud.profile.pages?.[0]) {
       assert("New actors start with empty shortcut pages", hud.shortcuts().every(slot => slot === null));
@@ -576,6 +584,21 @@ document.querySelector("#checks").onclick = async (event) => {
     game.user.isGM = previousGM;
     delete game.combat;
     hud.closeSidebar();
+    hud.element.querySelector('[data-sidebar="utilities"]').click();
+    assert("Extras includes Defend and Break Free", hud.sidebar.querySelector('[data-extra="defend"]')
+      && hud.sidebar.querySelector('[data-extra="break-free"]'));
+    hud.closeSidebar();
+    hud.element.querySelector('[data-action="cover"]').click();
+    await tick();
+    const coverDialog = document.querySelector(".swade-hud-cover-dialog");
+    const coverButtons = [...coverDialog.querySelectorAll(".form-footer button")];
+    assert("Cover choices are stacked with unwrapped labels",
+      coverButtons.length === 4 && coverButtons.every((button, i) => getComputedStyle(button).whiteSpace === "nowrap"
+        && (!i || button.getBoundingClientRect().top > coverButtons[i - 1].getBoundingClientRect().top)));
+    coverButtons[0].click();
+    await tick();
+    await actor.effects.find(effect => effect.flags?.[MODULE_ID]?.coverLevel)?.delete();
+    await tick();
     assert("Native hotbar integrated", hotbar.parentElement === hud.element);
     assert("Scene control buttons keep their original position and size", controlBounds().join()===controlsBeforeHud);
     assert("Left dock does not participate in scene-control layout", hud.element.parentElement.id==="interface");
@@ -665,6 +688,31 @@ document.querySelector("#checks").onclick = async (event) => {
     assert("Item and encumbrance weights round to one decimal", hud.sidebar.querySelector('[data-item-id=rope] .bulk span').textContent==="15.1"
       && hud.sidebar.querySelector(".inventory-bulk .left").textContent==="34.1 / 60"
       && actor.items.get("rope").system.weight===15.12121 && actor.system.details.encumbrance.value===34.12121);
+    const previousGrid = game.modules.get("swade-grid-inventory");
+    const previousMoney = game.modules.get("swade-better-money");
+    try {
+      game.modules.set("swade-grid-inventory", {api: {getBulkLoad: () => ({value: 7, max: 5, maximum: 10})}});
+      game.modules.set("swade-better-money", {api: {balances: () => [
+        {currency: {name: "Yen", symbol: "¥"}, units: 1000, amount: "1000"},
+        {currency: {name: "Crowns", symbol: "¤"}, units: 25, amount: "25"},
+        {currency: {name: "Marks", symbol: "ℳ"}, units: 0, amount: "0"},
+      ]}});
+      hud.render();
+      const balances = [...hud.sidebar.querySelectorAll(".inventory-balance")];
+      assert("Better Money held currencies use their own symbols on separate lines",
+        balances.map(row => row.textContent).join("|") === "¥1000|¤25"
+        && balances[1].getBoundingClientRect().top > balances[0].getBoundingClientRect().top);
+      const meter = hud.sidebar.querySelector(".inventory-bulk");
+      assert("Inventory uses Grid Inventory's Bulk amount and encumbrance threshold",
+        meter.querySelector(".left").textContent === "7 / 5" && meter.querySelector(".right").textContent === "Bulk"
+        && meter.querySelector(".encumbrance-bar.over-limit").style.width === "100%");
+    } finally {
+      if (previousGrid) game.modules.set("swade-grid-inventory", previousGrid);
+      else game.modules.delete("swade-grid-inventory");
+      if (previousMoney) game.modules.set("swade-better-money", previousMoney);
+      else game.modules.delete("swade-better-money");
+      hud.render();
+    }
     const quantity = hud.sidebar.querySelector("[data-item-property]");
     quantity.value = "2"; quantity.dispatchEvent(new Event("change",{bubbles:true}));
     await tick();
@@ -727,6 +775,7 @@ document.querySelector("#checks").onclick = async (event) => {
     assert("Armour summary includes protection locations and effects", ["Armour bonus","+2","Torso, Arms","Protection","Toughness: +2"].every((text)=>armorSummary.textContent.includes(text)));
     const shieldSummary = await renderItemSummary(actor, actor.items.get("shield"));
     assert("Shield summary includes parry and cover", ["Parry bonus","+2","Cover"].every((text)=>shieldSummary.textContent.includes(text)));
+    actor.items.get("pistol").system.equipStatus = 4;
     hud.element.querySelector('[data-sidebar="actions"]').click();
     await tick();
     hud.sidebar.querySelector('[data-item-action=damage]').click();
@@ -1215,8 +1264,8 @@ document.querySelector("#checks").onclick = async (event) => {
       item:(...args)=>record("toolsItem",...args),
     };
     game.swade.swadetoolsAttack=(...args)=>record("toolsItemDialog",...args);
-    assert("SWADE HUD disables Tools dialogs by default and keeps the global override off", registeredSettings.size===7
-      && ["tokenDistance","damageEstimate","successRates","chatRollRange"].every((key)=>game.settings.get(MODULE_ID,key)===true)
+    assert("SWADE HUD disables Tools dialogs by default and keeps the global override off",
+      ["tokenDistance","successRates"].every((key)=>game.settings.get(MODULE_ID,key)===true)
       && registeredSettings.get(MODULE_ID+"."+SWADE_TOOLS_SETTING)?.config===true
       && game.settings.get(MODULE_ID,SWADE_TOOLS_SETTING) && toolsPreference.checked
       && !game.settings.get(MODULE_ID,SWADE_TOOLS_GLOBAL_SETTING));
@@ -1695,11 +1744,12 @@ document.querySelector("#cast-and-soak-checks").onclick = async (event) => {
     check("A private cast does not expose the power card", hidden.textContent === "Private roll");
     const change = { changes: [{ target: "template", field: "size", operation: "set", value: 12 }] };
     const automation = { shapes: ["cone"], raises: [{ level: 1, ...change }, { level: 2, ...change }],
-      modifiers: [{ id: "bt-reach", name: " reach ", ...change }, { id: "bt-other", name: "Other", ...change }] };
-    dialogs.wait = (config) => new Promise((resolve, reject) => {
-      const buttons = config.buttons.map((entry) => ({ ...entry, callback: (...args) => resolve(entry.callback?.(...args) ?? entry.action) }));
-      previousWait({ ...config, buttons }).then((app) => { dialog = app; }, reject);
-    });
+      modifiers: [{ id: "bt-reach", name: " reach ", options: [{ id: "far", ...change }] },
+        { id: "bt-other", name: "Other", options: [{ id: "other", ...change }] }] };
+    dialogs.wait = (config) => previousWait({...config, render: (event, app) => {
+      config.render?.(event, app);
+      dialog = app;
+    }});
     game.modules.set("swade-better-templates", { active: true, api: {
       readAutomation: () => automation, placeTemplate: async (item, shape, { castContext }) => {
         placed = await chooseCastOptions(automation, item.name, shape, { castContext });

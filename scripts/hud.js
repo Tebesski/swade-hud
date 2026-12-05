@@ -26,6 +26,7 @@ import { createItemPopup } from "./popup.js"
 import { raiseHudPanel } from "./panel-focus.js"
 import {
    EffectPanels,
+   activeEffects,
    actorEffects,
    confirmEffectDeletion,
    nonSystemEffects,
@@ -33,6 +34,7 @@ import {
    findStatusEffect,
    openStatusEffect,
    statusEffectDocument,
+   showCoverDialog,
    showTimedStatusDialog,
    toggleHudStatus,
    reactionEffect,
@@ -57,6 +59,7 @@ import {
    coreSkillDocument,
    generateBasicActions,
    isChaseAction,
+   isBreakFreeAction,
    isResistanceOnlyAction,
    isOpposedAction,
    isUnskilledAttempt,
@@ -75,6 +78,7 @@ import {
    setAttackOption,
 } from "./attack-options.js"
 import { itemShortcutActions } from "./item-actions.js"
+import { ammoTab, chargeTab, weaponActionLabel, weaponFiringOptions } from "./weapon-actions.js"
 import { bennyPool } from "./bennies.js"
 import {
    actorSize,
@@ -84,9 +88,15 @@ import {
    showSizeReference,
 } from "./scale.js"
 
-const ITEM_CONTEXT_TARGET = sbsI18n(
-   "swade-hud.UI.itemdataitemidvariantsdata_db9ad42901",
-)
+const ITEM_CONTEXT_TARGET = ".item[data-item-id], .variants[data-item-id]"
+
+const validShortcutSlot = index => Number.isInteger(index) && index >= 0 && index < 18
+function toggleFavorite(saved, id) {
+   const favorites = new Set(saved ?? [])
+   if (favorites.has(id)) favorites.delete(id)
+   else favorites.add(id)
+   return [...favorites]
+}
 
 const EQUIPMENT_MODES = [
    [0, "Stored", "fa-archive"],
@@ -199,7 +209,10 @@ export class SwadeHUD {
    canvasPointer = null
    pendingSkillExpansion = new Map()
    skillExpansionWrite = Promise.resolve()
+   profileWrite = Promise.resolve()
    filteredSkillExpansion = new Map()
+   timedListEffects = new Map()
+   timedChargeChecks = []
 
    constructor() {
       document.addEventListener("keydown", (event) => this.onKey(event))
@@ -254,6 +267,9 @@ export class SwadeHUD {
       if (!pointer || pointer.id !== event.pointerId) return
       this.canvasPointer = null
       if (!event.composedPath().includes(pointer.board)) return
+      this.dismissCanvasPanels()
+   }
+   dismissCanvasPanels() {
       this.closeSidebar()
       this.closeDescription()
       this.hideTooltip()
@@ -278,6 +294,24 @@ export class SwadeHUD {
    get profile() {
       return this.profiles[this.profileKey] ?? {}
    }
+   effectFavoriteKey(effect) {
+      return game.user.isGM
+         ? "effect-name:" + effect.name.normalize("NFKC").trim().toLocaleLowerCase()
+         : "effect:" + effect.uuid
+   }
+   get effectFavorites() {
+      if (!game.user.isGM) return this.profile.effectFavorites ?? []
+      const saved = game.user.getFlag(MODULE_ID, "gmEffectFavorites")
+      if (saved) return saved
+      // Collect pre-existing GM stars when first switching to shared favorites.
+      return Object.values(this.profiles).flatMap(profile =>
+         (profile.effectFavorites ?? []).map(key => {
+            if (!key.startsWith("effect:")) return key
+            const effect = fromUuidSync(key.slice("effect:".length))
+            return effect ? this.effectFavoriteKey(effect) : key
+         }),
+      )
+   }
    get owned() {
       return Boolean(this.actor?.isOwner)
    }
@@ -295,10 +329,10 @@ export class SwadeHUD {
          controlled.find((token) => token.id === this.lastOwnedTokenId) ??
          controlled.at(-1)
       if (selected) this.rememberToken(selected)
-      const retained = (globalThis.canvas?.tokens?.placeables ?? []).find(
-         (token) => token.id === this.lastOwnedTokenId,
-      )
       if (selected) return selected
+      const retained = this.lastOwnedTokenId
+         ? globalThis.canvas?.tokens?.get(this.lastOwnedTokenId)
+         : null
       if (this.ownsToken(retained)) return retained
       this.forgetToken()
       return null
@@ -340,28 +374,26 @@ export class SwadeHUD {
       root.classList.toggle("cleaned", Boolean(this.appearance.cleanPortrait))
       if (!this.element) this.bind(root)
       this.element = root
+      const content = document.createDocumentFragment()
+      this.buildMenu(content)
+      this.buildPortrait(content)
+      this.buildStatistics(content)
+      this.buildSidebars(content)
+      this.buildShortcuts(content)
+      this.buildShortcutMenu(content)
+      const effects = activeEffects(actor)
+      if (this.showEffects) this.effectPanels.buildDock(content, actor, effects)
       const hotbar = document.getElementById("hotbar")
-      if (hotbar) {
-         if (!this.hotbarHome && hotbar.parentElement !== root) {
-            this.hotbarHome = {
-               parent: hotbar.parentElement,
-               next: hotbar.nextSibling,
-            }
-         }
-         hotbar.remove()
+      if (hotbar && hotbar.parentElement !== root) {
+         this.hotbarHome = { parent: hotbar.parentElement, next: hotbar.nextSibling }
+         root.append(hotbar)
       }
-      root.replaceChildren()
-      this.buildMenu(root)
-      this.buildPortrait(root)
-      this.buildStatistics(root)
-      this.buildSidebars(root)
-      this.buildShortcuts(root)
-      this.buildShortcutMenu(root)
-      if (this.showEffects) this.effectPanels.buildDock(root, actor)
-      if (hotbar) root.append(hotbar)
+      // Keep native hotbar inputs focused and its listeners connected during HUD refreshes.
+      for (const child of [...root.children]) if (child !== hotbar) child.remove()
+      root.insertBefore(content, hotbar)
       root.dataset.dock = "left"
       const parent = document.getElementById("interface") ?? document.body
-      parent?.append(root)
+      if (root.parentElement !== parent) parent.append(root)
       this.reservePlayersSpace()
       if (!this.layoutObserver) {
          this.layoutObserver = new ResizeObserver(() =>
@@ -369,9 +401,19 @@ export class SwadeHUD {
          )
          this.layoutObserver.observe(root)
       }
-      this.effectPanels.renderSidebar(actor)
+      this.effectPanels.renderSidebar(actor, effects)
       if (this.activeSidebar) this.renderSidebar()
+      this.description?.refreshAmmo?.()
+      this.description?.refreshCharge?.()
       this.description?.positionAtShortcut?.()
+   }
+
+   refreshEffectTime() {
+      if (this.effectPanels.durationsChanged() || this.effectPanels.durationsChanged(this.timedListEffects)
+         || this.timedChargeChecks.some(changed => changed()))
+         this.schedule()
+      else if (this.description?.refreshCharge?.())
+         this.description.positionAtShortcut()
    }
 
    hide() {
@@ -408,10 +450,9 @@ export class SwadeHUD {
       if (!host || !this.element?.isConnected) return
       // PF2e HUD occupies the left column below Players. Reserve its unscaled
       // height here while the HUD itself remains an independent overlay.
-      host.style.setProperty(
-         "--swade-hud-players-space",
-         Math.ceil(this.element.offsetHeight + 8) + "px",
-      )
+      const space = Math.ceil(this.element.offsetHeight + 8) + "px"
+      if (host.style.getPropertyValue("--swade-hud-players-space") !== space)
+         host.style.setProperty("--swade-hud-players-space", space)
       this.layoutHost = host
    }
 
@@ -516,13 +557,10 @@ export class SwadeHUD {
          "Fatigue",
          true,
       )
-      const parry = node("div")
-      parry.dataset.section = "parry"
-      parry.dataset.modifier = "parry"
-      parry.title = sbsI18n("swade-hud.UI.Parry_e5567f841f")
-      parry.append(
-         icon("fa-swords"),
-         node("span", "", actor.system.stats?.parry?.value ?? "—"),
+      link(
+         stats, "cover", "fa-swords", actor.system.stats?.parry?.value ?? "—",
+         sbsI18n("swade-hud.UI.ParryCoverTooltip"),
+         { section: "parry", modifier: "parry" },
       )
       const toughness = node("div")
       toughness.dataset.section = "toughness"
@@ -550,7 +588,7 @@ export class SwadeHUD {
       )
       values.append(value, document.createTextNode(" "), armour)
       toughness.append(values)
-      stats.append(parry, toughness)
+      stats.append(toughness)
    }
    statInput(parent, key, glyph, data, title, double) {
       const section = node("div")
@@ -723,7 +761,7 @@ export class SwadeHUD {
    buildSidebars(root) {
       const bar = panel(root, "sidebars")
       for (const [key, title, glyph] of SIDEBARS) {
-         const el = link(bar, "sidebar", glyph, "", title, { sidebar: key })
+         const el = link(bar, "sidebar", glyph, "", sbsI18n(title), { sidebar: key })
          if (key === this.activeSidebar) el.classList.add("active")
       }
    }
@@ -747,10 +785,9 @@ export class SwadeHUD {
       const doc = fromUuidSync(shortcut.uuid)
       if (!doc) return null
       const item = doc.documentName === "Item"
-      const traitName = doc.system?.actions?.trait
-      const trait = itemsOf(this.actor, "skill").find(
-         (skill) => skill.name === traitName || skill.system.swid === traitName,
-      )
+      const traitName = doc.type === "weapon" && doc.system?.actions?.trait
+      const trait = traitName && (this.actor.itemTypes?.skill ?? itemsOf(this.actor, "skill"))
+         .find((skill) => skill.id === traitName || skill.name === traitName || skill.system.swid === traitName)
       return {
          doc,
          name: doc.name,
@@ -769,7 +806,7 @@ export class SwadeHUD {
          count:
             doc.type === "weapon" && doc.system.shots
                ? doc.system.currentShots
-               : item && PHYSICAL.includes(doc.type)
+               : item && (doc.isPhysicalItem || PHYSICAL.includes(doc.type))
                  ? doc.system.quantity
                  : null,
          cost:
@@ -859,15 +896,18 @@ export class SwadeHUD {
    }
 
    renderSidebar() {
+      this.timedListEffects.clear()
+      this.timedChargeChecks.length = 0
       this.effectPanels.hideListTooltip()
       const zIndex = this.sidebar?.style.zIndex
       const scroll = this.sidebar?.querySelector(".inner")?.scrollTop ?? 0
-      const search =
-         this.sidebar?.querySelector("input[type=text]")?.value ?? ""
+      const previousSearch = this.sidebar?.querySelector('[data-panel="filter"] input')
+      const search = previousSearch?.value ?? ""
       const filterVisible = this.sidebar
          ?.querySelector('[data-panel="filter"]')
          ?.classList.contains("visible")
       const focused = document.activeElement
+      const focusedSearch = !!previousSearch && focused === previousSearch
       const focusedSkill =
          this.sidebar?.contains(focused) &&
          focused.matches(".skill-actions-toggle")
@@ -922,9 +962,13 @@ export class SwadeHUD {
       this.sidebar = sidebar
       if (zIndex) sidebar.style.zIndex = zIndex
       else raiseHudPanel(sidebar)
-      sidebar.addEventListener("pointerdown", () => raiseHudPanel(sidebar), {
-         capture: true,
-      })
+      sidebar.addEventListener("pointerdown", event => {
+         const attack = event.target.closest("[data-choose-rof]")
+         const popup = this.description
+         if (attack && popup?.shortcutPlacement === "below" && popup.element?.isConnected &&
+            this.actor?.items.get(attack.dataset.itemId)?.uuid === popup.shortcutItemUuid) return
+         raiseHudPanel(sidebar)
+      }, {capture: true})
       if (this.activeSidebar === "extras") {
          this.bindEffectContextMenu(sidebar)
          sidebar.addEventListener(
@@ -936,7 +980,10 @@ export class SwadeHUD {
       this.positionSidebar()
       inner.scrollTop = scroll
       if (search) this.filterSidebar(search)
-      if (focusedSkill)
+      if (focusedSearch) {
+         field.focus({ preventScroll: true })
+         field.setSelectionRange(previousSearch.selectionStart, previousSearch.selectionEnd, previousSearch.selectionDirection)
+      } else if (focusedSkill)
          sidebar
             .querySelector(
                `#swade-hud-skill-toggle-${CSS.escape(focusedSkill)}`,
@@ -982,7 +1029,7 @@ export class SwadeHUD {
          1,
          Math.min(5, Math.floor((innerWidth / scale - 28) / columnWidth)),
       )
-      let contentHeight = list.scrollHeight
+      let contentHeight = this.activeSidebar === "actions" ? 0 : list.scrollHeight
       let columnHeight = Math.max(50, available - 30)
       if (this.activeSidebar === "skills") {
          const sections = [
@@ -1026,6 +1073,10 @@ export class SwadeHUD {
                  innerWidth / scale - 2 * parseFloat(style.paddingLeft) - 12,
               )
             : listWidth) + "px"
+      if (this.activeSidebar === "extras") {
+         inner.style.width = list.style.width
+         list.style.width = "100%"
+      }
       if (this.activeSidebar === "actions") {
          // Measure the complete layout, including headers spanning the columns.
          // Use the narrowest layout that fits the panel's height limit.
@@ -1053,6 +1104,8 @@ export class SwadeHUD {
          this.effectPanels.positionTooltip()
    }
    closeSidebar() {
+      this.timedListEffects.clear()
+      this.timedChargeChecks.length = 0
       this.effectPanels.hideListTooltip()
       this.closeSidebarContextMenu()
       this.sidebarContextMenu = null
@@ -1176,12 +1229,12 @@ export class SwadeHUD {
       el.className = "variant " + className
       return el
    }
-   actionVariants(parent, item, { baseDamage = false, container } = {}) {
+   actionVariants(parent, item, { baseDamage = false, container, excluded } = {}) {
       const actions = Object.entries(
          item.system.actions?.additional ?? {},
       ).filter(
-         ([, action]) =>
-            !(item.type === "weapon" && isOpposedAction(action)) &&
+         ([key, action]) =>
+            !excluded?.has(key) && !(item.type === "weapon" && isOpposedAction(action)) &&
             !(
                isBoostLowerTrait(item) &&
                (action.type === "resist" || /^resist$/i.test(action.name ?? ""))
@@ -1200,6 +1253,7 @@ export class SwadeHUD {
             "damage",
          )
       for (const [key, action] of actions) {
+         const label = weaponActionLabel(item, key, action)
          if (
             item.type === "weapon" &&
             item.system.rangeType !== 1 &&
@@ -1210,14 +1264,14 @@ export class SwadeHUD {
             ranged.title =
                localize("SWADE.Range._name", "Range") + ": " + action.range
             line.append(ranged)
-            const button = this.variant(line, item, action.name || key, key)
-            button.title = (action.name || key) + " · " + ranged.title
+            const button = this.variant(line, item, label, key)
+            button.title = label + " · " + ranged.title
             parent.append(line)
          } else
             this.variant(
                variants,
                item,
-               action.name || key,
+               label,
                key,
                action.type === "damage" ? "damage" : "",
             )
@@ -1277,7 +1331,12 @@ export class SwadeHUD {
          styleTier(item, { name: label })
          const coatings = coatingIcons(item, true)
          if (coatings) name.append(coatings)
+         const ammo = ammoTab(item)
+         if (ammo) name.append(ammo)
+         const charge = chargeTab(item, check => this.timedChargeChecks.push(check))
+         if (charge) name.append(charge)
          row.append(name)
+         const primary = node("div", "weapon-primary")
          const variants = node("div", "variants")
          const ranged =
             item.system.rangeType === 1 ||
@@ -1286,23 +1345,33 @@ export class SwadeHUD {
          if (ranged && item.system.range)
             category.title =
                localize("SWADE.Range._name", "Range") + ": " + item.system.range
-         variants.append(category)
-         this.variant(variants, item, "Attack", "formula", "attack")
+         primary.append(category, variants)
+         const { modes, hiddenKeys } = weaponFiringOptions(item)
+         const attack = this.variant(variants, item, "Attack", "formula", "attack")
+         if (modes.length) {
+            attack.dataset.chooseRof = ""
+            attack.setAttribute("aria-haspopup", "dialog")
+            attack.append(icon("fa-chevron-down", "rof-chevron"))
+         }
          if (item.system.damage)
             this.variant(variants, item, "Damage", "damage", "damage")
-         if (item.system.hasReloadButton)
+         const combat = game.modules.get("swade-better-combat")?.api
+         if (combat?.canManageAmmo?.(item))
+            link(variants, "item-action", "fa-arrows-rotate", "", "Manage ammunition",
+               { itemId: item.id, itemAction: "reload" }).className = "variant auxiliary weapon-supply-control"
+         else if (item.system.hasReloadButton)
             this.variant(variants, item, "Reload", "reload", "auxiliary")
-         row.append(variants)
+         if (combat?.canManageAttachments?.(item)) {
+            const attachments = link(variants, "manage-attachments", "fa-wrench", "", "Attachments", { itemId: item.id })
+            attachments.className = "variant auxiliary weapon-supply-control"
+            combat.bindAttachmentPreload?.(attachments, item)
+         }
+         if (combat?.canManageCharge?.(item))
+            link(variants, "item-action", "fa-bolt", "", "Manage charges",
+               { itemId: item.id, itemAction: "charges" }).className = "variant auxiliary weapon-supply-control"
+         row.append(primary)
          const stats = node("div", "variants controls")
-         if (item.system.shots)
-            stats.append(
-               node(
-                  "span",
-                  "variant info",
-                  "Ammo " + item.system.currentShots + "/" + item.system.shots,
-               ),
-            )
-         this.actionVariants(row, item, { container: stats })
+         this.actionVariants(row, item, { container: stats, excluded: hiddenKeys })
          if (stats.childElementCount) row.append(stats)
       }
       if (!weapons.length)
@@ -1316,6 +1385,7 @@ export class SwadeHUD {
                (item) =>
                   !item.system.hidden &&
                   !isChaseAction(item) &&
+                  !isBreakFreeAction(item) &&
                   !isResistanceOnlyAction(item) &&
                   !actionUsesSkill(item),
             )
@@ -1638,16 +1708,37 @@ export class SwadeHUD {
    inventorySidebar(list) {
       const actor = this.actor
       const wealth = node("div", "inventory-wealth")
-      const coins = node("div", "coins")
-      coins.append(
-         icon("fa-coins"),
-         node("span", "", "Wealth: " + (actor.system.details?.currency ?? 0)),
-      )
-      wealth.append(coins)
+      const money = game.modules.get("swade-better-money")?.api
+      const balances = money?.balances?.(actor) ?? []
+      if (balances.length) {
+         wealth.classList.add("inventory-balances")
+         const held = balances.filter(({ units }) => units !== 0)
+         for (const { currency, amount } of held.length ? held : balances.slice(0, 1)) {
+            const balance = node("div", "inventory-balance")
+            balance.title = currency.name
+            balance.setAttribute("aria-label", currency.name + " " + amount)
+            if (currency.symbol) balance.textContent = currency.symbol + amount
+            else {
+               balance.append(money.currencyMark?.(document, currency) ?? icon("fa-coins"))
+               balance.append(String(amount))
+            }
+            wealth.append(balance)
+         }
+      } else {
+         const coins = node("div", "coins")
+         coins.append(
+            icon("fa-coins"),
+            node("span", "", "Wealth: " + (actor.system.details?.currency ?? 0)),
+         )
+         wealth.append(coins)
+      }
       list.append(wealth)
-      const enc = actor.system.details?.encumbrance
+      const grid = game.modules.get("swade-grid-inventory")?.api
+      const bulkLoad = grid?.getBulkLoad?.(actor)
+      const enc = bulkLoad ?? actor.system.details?.encumbrance
       if (enc) {
          const bulk = node("div", "inventory-bulk")
+         if (bulkLoad) bulk.title = localize("swade-grid-inventory.Bulk.Label", "Bulk")
          bulk.append(icon("fa-weight-hanging"))
          const meter = node("div", "encumbrance")
          const bar = node(
@@ -1666,9 +1757,8 @@ export class SwadeHUD {
             node(
                "div",
                "right",
-               game.settings.get("swade", "weightUnit") === "imperial"
-                  ? "lb"
-                  : "kg",
+               bulkLoad ? localize("swade-grid-inventory.Bulk.Label", "Bulk")
+                  : game.settings.get("swade", "weightUnit") === "imperial" ? "lb" : "kg",
             ),
          )
          bulk.append(meter)
@@ -1693,7 +1783,14 @@ export class SwadeHUD {
       const row = this.itemShell(list, item)
       this.itemImage(row, item)
       const details = node("div", "details")
-      this.itemName(details, item)
+      const name = this.itemName(details, item)
+      if (["armor", "shield"].includes(item.type)) {
+         const charge = chargeTab(item, check => this.timedChargeChecks.push(check))
+         if (charge) {
+            name.classList.add("charge-heading")
+            name.append(charge)
+         }
+      }
       const extras = node("div", "extras")
       const stats = node("div", "stats")
       const quantity = node("div", "quantity")
@@ -1708,10 +1805,20 @@ export class SwadeHUD {
       )
       stats.append(quantity, weight)
       const controls = node("div", "item-controls")
-      if (item.type === "consumable" || item.system.actions?.trait) {
+      const combat = game.modules.get("swade-better-combat")?.api
+      if (combat?.canManageAmmo?.(item))
+         link(controls, "manage-ammo", "fa-arrows-rotate fa-arrows-rotate-reverse", "", "Manage ammunition", {itemId: item.id})
+      if (combat?.canManageAttachments?.(item)) {
+         const attachments = link(controls, "manage-attachments", "fa-wrench", "", "Attachments", {itemId: item.id})
+         combat.bindAttachmentPreload?.(attachments, item)
+      }
+      if (combat?.canManageCharge?.(item))
+         link(controls, "manage-charges", "fa-retweet fa-arrows-retweet", "", "Manage charges", {itemId: item.id})
+      const actions = itemShortcutActions(this.actor, item, {includeResistance: true})
+      if (item.type === "consumable" || actions.length) {
          link(
             controls,
-            item.type === "consumable" ? "consume" : "item-action",
+            actions.length ? "inventory-action" : "consume",
             "fa-play",
             "",
             sbsI18n("swade-hud.UI.Useitem_1e14a7f3be"),
@@ -1854,15 +1961,15 @@ export class SwadeHUD {
    }
    extrasSidebar(list) {
       list.classList.add("effects-columns")
-      const favorites = new Set(this.profile.effectFavorites ?? [])
+      const favorites = new Set(this.effectFavorites)
       const actorColumn = node("section", "effect-column actor-effect-list")
       header(actorColumn, sbsI18n("swade-hud.UI.ActorEffects_3ca787fbee"))
       const effects = nonSystemEffects(this.actor)
       const starred = effects.filter((effect) =>
-         favorites.has("effect:" + effect.uuid),
+         favorites.has(this.effectFavoriteKey(effect)),
       )
       const remaining = effects.filter(
-         (effect) => !favorites.has("effect:" + effect.uuid),
+         (effect) => !favorites.has(this.effectFavoriteKey(effect)),
       )
       const temporary = (effect) =>
          Boolean(effect.flags?.[MODULE_ID]?.support) ||
@@ -1883,13 +1990,14 @@ export class SwadeHUD {
          group.append(node("h3", "effect-group-title", label))
          for (const effect of entries) {
             const active = effect.active !== false && !effect.disabled
+            const duration = temporary(effect) ? effectDuration(effect) : null
+            if (duration && Number.isFinite(effect.duration?.value))
+               this.timedListEffects.set(effect, duration.label)
             const source =
                effect.parent?.documentName === "Item" ? effect.parent.name : ""
             const detail = [
                active ? "" : sbsI18n("swade-hud.UI.Disabled_75081b593d"),
-               temporary(effect)
-                  ? effectDuration(effect).label
-                  : sbsI18n("swade-hud.UI.Permanent_455a95491f"),
+               duration?.label ?? sbsI18n("swade-hud.UI.Permanent_455a95491f"),
                source,
             ]
                .filter(Boolean)
@@ -1901,7 +2009,7 @@ export class SwadeHUD {
                detail,
                action: "effect-toggle",
                data: { effectUuid: effect.uuid },
-               favoriteKey: "effect:" + effect.uuid,
+               favoriteKey: this.effectFavoriteKey(effect),
                favorites,
             })
          }
@@ -2078,7 +2186,16 @@ export class SwadeHUD {
                   const item =
                      this.owned && this.actor.items.get(control.dataset.itemId)
                   if (item && this.sidebar === sidebar) {
+                     const previousState = item.system.equipStatus
                      await item.setEquipState(state)
+                     if (
+                        item.type === "weapon" &&
+                        previousState !== state &&
+                        item.system.equipStatus === state
+                     ) {
+                        const inventory = game.modules.get("swade-grid-inventory")?.api
+                        void inventory?.playSound?.(item, "equip")
+                     }
                      this.schedule()
                   }
                } catch (error) {
@@ -2198,7 +2315,8 @@ export class SwadeHUD {
          else {
             this.closeSidebar()
             this.activeSidebar = data.sidebar
-            this.render()
+            target.classList.add("active")
+            this.renderSidebar()
          }
          return
       }
@@ -2253,6 +2371,14 @@ export class SwadeHUD {
             ?.sheet.render({ force: true })
       if (!this.owned) return
       switch (action) {
+         case "cover":
+            return showCoverDialog(this.actor)
+         case "manage-ammo":
+            return item && game.modules.get("swade-better-combat")?.api?.openReload(item)
+         case "manage-attachments":
+            return item && game.modules.get("swade-better-combat")?.api?.openAttachments?.(item)
+         case "manage-charges":
+            return item && game.modules.get("swade-better-combat")?.api?.openChargeManager(item)
          case "power-timers":
             return game.modules
                .get("swade-better-powers")
@@ -2264,13 +2390,7 @@ export class SwadeHUD {
             return this.schedule()
          case "action-favorite": {
             if (!item) return
-            const favorites = new Set(this.profile.actionFavorites ?? [])
-            if (favorites.has(item.id)) favorites.delete(item.id)
-            else favorites.add(item.id)
-            return this.saveProfile({
-               ...this.profile,
-               actionFavorites: [...favorites],
-            })
+            return this.updateProfileField("actionFavorites", favorites => toggleFavorite(favorites, item.id))
          }
          case "skill-common":
             return item && rollCommonSkillAction(this.actor, item, data.kind)
@@ -2280,10 +2400,34 @@ export class SwadeHUD {
             return item && this.chooseItemAction(item, event)
          case "extra":
             return runExtra(this.actor, this.token?.document, data.extra)
-         case "item-action":
-            return useItem(this.actor, item, data.itemAction, event, {
-               castCard: true,
+         case "item-action": {
+            if (!item) return
+            if (data.itemAction === "charges") return game.modules.get("swade-better-combat")?.api?.openChargeManager(item)
+            if ("chooseRof" in data) {
+               if (this.description?.shortcutItemUuid === item.uuid &&
+                  this.description.shortcutPlacement === "below" && this.description.element?.isConnected)
+                  return this.closeDescription()
+               return this.showDescription(item, {
+                  actions: true, attackOnly: true, placement: "below",
+                  anchor: () => this.sidebar?.querySelector('[data-choose-rof][data-item-id="' + CSS.escape(item.id) + '"]'),
+               })
+            }
+            return useItem(this.actor, item, data.itemAction, event, {castCard: true})
+         }
+         case "inventory-action": {
+            if (!item) return
+            const actions = itemShortcutActions(this.actor, item, {includeResistance: true})
+            if (actions.length === 1) return useItem(this.actor, item, actions[0].key, event, {castCard: true})
+            if (!actions.length) return
+            if (this.description?.shortcutItemUuid === item.uuid && this.description.element?.isConnected) {
+               this.closeDescription()
+               return
+            }
+            return this.showDescription(item, {
+               actions: true, configuredOnly: true,
+               anchor: () => this.sidebar?.querySelector('[data-action="inventory-action"][data-item-id="' + CSS.escape(item.id) + '"]'),
             })
+         }
          case "attribute":
             return rollAttribute(this.actor, data.attribute)
          case "skill":
@@ -2322,14 +2466,12 @@ export class SwadeHUD {
             break
          }
          case "effect-favorite": {
-            const favorites = new Set(this.profile.effectFavorites ?? [])
-            if (favorites.has(data.favoriteKey))
-               favorites.delete(data.favoriteKey)
-            else favorites.add(data.favoriteKey)
-            return this.saveProfile({
-               ...this.profile,
-               effectFavorites: [...favorites],
-            })
+            if (game.user.isGM) {
+               await game.user.setFlag(MODULE_ID, "gmEffectFavorites", toggleFavorite(this.effectFavorites, data.favoriteKey))
+               this.schedule()
+               return
+            }
+            return this.updateProfileField("effectFavorites", favorites => toggleFavorite(favorites, data.favoriteKey))
          }
          case "adjust":
             if (data.key === "powerPoints") {
@@ -2384,12 +2526,7 @@ export class SwadeHUD {
          case "edit-macro":
             return fromUuidSync(data.macroUuid)?.sheet.render({ force: true })
          case "remove-macro":
-            return this.saveProfile({
-               ...this.profile,
-               macros: (this.profile.macros ?? []).filter(
-                  (uuid) => uuid !== data.macroUuid,
-               ),
-            })
+            return this.updateProfileField("macros", macros => (macros ?? []).filter(uuid => uuid !== data.macroUuid))
       }
    }
    async onChange(event) {
@@ -2524,11 +2661,13 @@ export class SwadeHUD {
       )
          return doc.consume()
       const skill = doc.type === "skill"
+      const charged = game.modules.get("swade-better-combat")?.api?.canManageCharge?.(doc)
       const actions =
          skill || usable ? [] : itemShortcutActions(this.actor, doc)
       if (
          !skill &&
          !usable &&
+         !charged &&
          !actionKind(doc) &&
          hasSwadeToolsItemDialog(doc) &&
          (["weapon", "power"].includes(doc.type) || actions.length)
@@ -2549,6 +2688,7 @@ export class SwadeHUD {
       if (
          usable ||
          skill ||
+         charged ||
          doc.type === "weapon" ||
          doc.type === "power" ||
          actions.length > 1
@@ -2608,6 +2748,16 @@ export class SwadeHUD {
       })
       this.schedule()
    }
+   updateProfileField(field, update, profileKey = this.profileKey) {
+      const write = this.profileWrite.catch(() => {}).then(async () => {
+         if (!profileKey) return
+         const value = update(this.profiles[profileKey]?.[field])
+         await game.user.update({ [`flags.${MODULE_ID}.profiles.${profileKey}.${field}`]: value })
+         this.schedule()
+      })
+      this.profileWrite = write
+      return write
+   }
    async toggleAppearance(key) {
       await game.user.setFlag(MODULE_ID, "appearance", {
          ...this.appearance,
@@ -2615,15 +2765,23 @@ export class SwadeHUD {
       })
       this.schedule()
    }
-   async savePage(page) {
-      const pages = [...(this.profile.pages ?? [])]
-      pages[this.page] = page
-      return this.saveProfile({ ...this.profile, pages })
+   savePage(page) {
+      return this.updateShortcutPage(() => page)
    }
-   async setShortcut(index, shortcut) {
-      const page = [...this.shortcuts()]
-      page[index] = shortcut
-      return this.savePage(page)
+   updateShortcutPage(update, pageIndex = this.page, profileKey = this.profileKey) {
+      if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex > 2) return
+      return this.updateProfileField("pages", value => {
+         const pages = Array.from({ length: Math.max(value?.length ?? 0, pageIndex + 1) }, (_, index) => value?.[index] ?? null)
+         pages[pageIndex] = update([...(pages[pageIndex] ?? Array(18).fill(null))])
+         return pages
+      }, profileKey)
+   }
+   setShortcut(index, shortcut, pageIndex, profileKey) {
+      if (!validShortcutSlot(index)) return
+      return this.updateShortcutPage(page => {
+         page[index] = shortcut
+         return page
+      }, pageIndex, profileKey)
    }
    onDragStart(event) {
       if (this.isNativeHotbarEvent(event)) return
@@ -2635,6 +2793,7 @@ export class SwadeHUD {
             ...this.shortcuts()[Number(source.dataset.slot)],
             swadeHudSlot: Number(source.dataset.slot),
             swadeHudPage: this.page,
+            swadeHudProfile: this.profileKey,
          }
       else if (source.dataset.dragType === "attribute")
          data = { type: "attribute", key: source.dataset.attribute }
@@ -2671,19 +2830,20 @@ export class SwadeHUD {
       } catch {
          return
       }
+      if (!data || typeof data !== "object") return
+      const actor = this.actor, profileKey = this.profileKey, pageIndex = this.page
+      const fromSlot = validShortcutSlot(data.swadeHudSlot) && data.swadeHudProfile === profileKey
       if (
          target.dataset.panel === "shortcut-bin" &&
-         data.swadeHudSlot !== undefined
+         fromSlot
       ) {
-         return this.setShortcut(Number(data.swadeHudSlot), null)
+         return this.setShortcut(data.swadeHudSlot, null, data.swadeHudPage, profileKey)
       }
       const doc = data.uuid ? await fromUuid(data.uuid) : null
+      if (!actor.isOwner) return
       if (target.classList.contains("no-macro")) {
          if (doc?.documentName === "Macro")
-            return this.saveProfile({
-               ...this.profile,
-               macros: [...new Set([...(this.profile.macros ?? []), doc.uuid])],
-            })
+            return this.updateProfileField("macros", macros => [...new Set([...(macros ?? []), doc.uuid])], profileKey)
          return
       }
       if (target.dataset.slot === undefined) return
@@ -2694,16 +2854,17 @@ export class SwadeHUD {
             : doc?.documentName === "Macro"
               ? { type: "Macro", uuid: doc.uuid }
               : doc?.documentName === "Item" &&
-                  doc.parent?.uuid === this.actor.uuid
+                  doc.parent?.uuid === actor.uuid
                 ? { type: "Item", uuid: doc.uuid }
                 : null
       if (!shortcut) return
-      const page = [...this.shortcuts()]
       const index = Number(target.dataset.slot)
-      if (data.swadeHudSlot !== undefined && data.swadeHudPage === this.page)
-         page[Number(data.swadeHudSlot)] = page[index] ?? null
-      page[index] = shortcut
-      return this.savePage(page)
+      if (!validShortcutSlot(index)) return
+      return this.updateShortcutPage(page => {
+         if (fromSlot && data.swadeHudPage === pageIndex) page[data.swadeHudSlot] = page[index] ?? null
+         page[index] = shortcut
+         return page
+      }, pageIndex, profileKey)
    }
    onKey(event) {
       const application = event.target.closest(".application,dialog")

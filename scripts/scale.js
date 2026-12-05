@@ -141,7 +141,7 @@ export function showSizeDialog(actor, apply) {
   label.textContent = sbsI18n("swade-hud.UI.Size_1af8519073");
   const input = document.createElement("input");
   input.id = label.htmlFor;
-  input.name = sbsI18n("swade-hud.UI.size_ccdcbe846f");
+  input.name = "size";
   input.type = "number";
   input.step = "1";
   input.required = true;
@@ -155,9 +155,9 @@ export function showSizeDialog(actor, apply) {
   durationLabel.htmlFor = "swade-hud-size-duration";
   durationLabel.textContent = sbsI18n("swade-hud.UI.Durationoptional_b86b27f4c2");
   const duration = document.createElement("input");
-  Object.assign(duration, { id: durationLabel.htmlFor, name: sbsI18n("swade-hud.UI.duration_caa79af4db"), type: "number", min: "1", step: "1" });
+  Object.assign(duration, { id: durationLabel.htmlFor, name: "duration", type: "number", min: "1", step: "1" });
   const units = document.createElement("select");
-  units.name = sbsI18n("swade-hud.UI.units_c981a30c0e");
+  units.name = "units";
   units.setAttribute("aria-label", sbsI18n("swade-hud.UI.Durationunits_b249354e44"));
   for (const [value, text] of [["rounds", sbsI18n("swade-hud.UI.Rounds_e9af9cdec8")], ["minutes", sbsI18n("swade-hud.UI.Minutes_4f846a84e7")], ["hours", sbsI18n("swade-hud.UI.Hours_21e8492938")]]) {
     const option = document.createElement("option");

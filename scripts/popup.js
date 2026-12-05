@@ -4,9 +4,10 @@ import {t as sbsI18n} from "./i18n.mjs";
 import { renderItemSummary } from "./item-summary.js";
 import { showModifierDialog } from "./modifiers.js";
 import { renderItemActions } from "./item-actions.js";
+import { refreshShortcutAmmoRow, refreshShortcutChargeRow } from "./weapon-actions.js";
 import { raiseHudPanel } from "./panel-focus.js";
-export function createItemPopup(actor, item, { actions = false, anchor } = {}) {
-  if (actions) return createShortcutPopup(actor, item, anchor);
+export function createItemPopup(actor, item, { actions = false, anchor, configuredOnly = false, placement, attackOnly = false } = {}) {
+  if (actions) return createShortcutPopup(actor, item, anchor, configuredOnly, placement, attackOnly);
   const modify = (spec) => showModifierDialog(actor, actor.token, spec)
     .catch((error) => ui.notifications.error(error.message ?? String(error)));
   class ItemPopup extends foundry.applications.api.ApplicationV2 {
@@ -52,9 +53,10 @@ export function createItemPopup(actor, item, { actions = false, anchor } = {}) {
   });
 }
 
-function createShortcutPopup(actor, item, anchor) {
+function createShortcutPopup(actor, item, anchor, configuredOnly, placement, attackOnly) {
   class ShortcutPopup extends foundry.applications.api.ApplicationV2 {
     shortcutItemUuid = item.uuid;
+    shortcutPlacement = placement;
     static DEFAULT_OPTIONS = {
       classes: ["application", "swade-hud-popup", "swade-hud-shortcut-popup"],
       window: { frame: false, positioned: true, resizable: false, minimizable: false },
@@ -71,9 +73,15 @@ function createShortcutPopup(actor, item, anchor) {
         if (!actor.items.has(item.id)) return this.close({ animate: false });
         await this.render({ force: true });
         this.positionAtShortcut();
-      }, { compact: true });
+      }, { compact: true, configuredOnly, attackOnly });
     }
     _replaceHTML(result, content) { content.replaceChildren(result); }
+    close(options = {}) {
+      if (this.element) this.element.style.visibility = "hidden";
+      return super.close({...options, animate: false});
+    }
+    refreshAmmo() { refreshShortcutAmmoRow(this.element, item); }
+    refreshCharge() { return refreshShortcutChargeRow(this.element, item); }
     positionAtShortcut() {
       const target = typeof anchor === "function" ? anchor() : anchor;
       if (!target?.isConnected || !this.element?.isConnected) return;
@@ -81,7 +89,10 @@ function createShortcutPopup(actor, item, anchor) {
       const panel = this.element.getBoundingClientRect();
       const left = Math.max(5, Math.min(innerWidth - panel.width - 5, bounds.left + (bounds.width - panel.width) / 2));
       const above = bounds.top - panel.height - 8;
-      const top = above >= 5 ? above : Math.max(5, Math.min(innerHeight - panel.height - 5, bounds.bottom + 8));
+      const below = bounds.bottom + 8;
+      const fitsBelow = below + panel.height <= innerHeight - 5;
+      const top = (placement === "below" && fitsBelow) || above < 5
+        ? Math.max(5, Math.min(innerHeight - panel.height - 5, below)) : above;
       this.setPosition({ left, top });
     }
   }

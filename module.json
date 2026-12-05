@@ -43,6 +43,11 @@
       }
     }
   ],
+  "packFolders": [{
+    "name": "SWADE Better",
+    "sorting": "a",
+    "folders": [{"name": "SWADE HUD", "sorting": "a", "packs": ["extras"]}]
+  }],
   "languages": [
     {
       "lang": "en",

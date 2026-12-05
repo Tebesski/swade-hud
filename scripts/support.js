@@ -45,7 +45,7 @@ export async function rollSupport(actor, target, execute) {
   if (!groups.length) return ui.notifications.warn(sbsI18n("swade-hud.UI.Thistargethasnotraitsto_0445538c53"));
 
   const escape = foundry.utils.escapeHTML;
-  const content = groups.map(([group, traits]) => `<optgroup label="${group}">${traits.map(({kind, key, name}) =>
+  const content = groups.map(([group, traits]) => `<optgroup label="${escape(group)}">${traits.map(({kind, key, name}) =>
     `<option value="${kind}:${escape(key)}">${escape(name)}</option>`).join("")}</optgroup>`).join("");
   const selection = await foundry.applications.api.DialogV2.prompt({
     window: {title: "Support · " + target.name}, rejectClose: false,
@@ -146,7 +146,7 @@ export function registerSupportQuery() {
 export async function installToolsSupport() {
   if (!game.modules.get("swade-tools")?.active) return;
   const [{default: CharRoll}] = await importSwadeTools("scripts/class/CharRoll.js");
-  for (const [method, kind] of [[sbsI18n("swade-hud.UI.rollAtt_811178a407"), "attribute"], [sbsI18n("swade-hud.UI.rollSkill_54151af40b"), "skill"]]) {
+  for (const [method, kind] of [["rollAtt", "attribute"], ["rollSkill", "skill"]]) {
     const original = CharRoll.prototype[method];
     if (!original) continue;
     CharRoll.prototype[method] = function (trait, ...args) {

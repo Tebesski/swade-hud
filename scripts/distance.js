@@ -27,11 +27,15 @@ export function tokensAdjacent(source, target, grid = {}) {
     return neighbors.some(({ i, j }) => cells.has(i + "," + j));
   });
 }
+function canMeasure(source, target, canvas) {
+  return !!(source?.actor?.isOwner && target && source !== target && canvas?.ready
+    && !source.destroyed && !target.destroyed
+    && source.visible !== false && source.isVisible !== false
+    && target.visible !== false && target.isVisible !== false
+    && (!target.document?.hidden || game.user.isGM));
+}
 export function tokenDistance(source, target, canvas) {
-  if (!source?.actor?.isOwner || !target || source === target || !canvas?.ready) return null;
-  if (source.destroyed || target.destroyed) return null;
-  if (target.visible === false || target.isVisible === false || (target.document?.hidden && !game.user.isGM)) return null;
-  if (source.visible === false || source.isVisible === false) return null;
+  if (!canMeasure(source, target, canvas)) return null;
   const start = source.center, end = target.center;
   if (![start?.x, start?.y, end?.x, end?.y].every(Number.isFinite) || tokensAdjacent(source, target, canvas.grid)) return null;
   const measured = canvas.grid?.measurePath?.([start, end]);
@@ -100,11 +104,33 @@ export class DistanceOverlay {
     this.ticker?.add(this.tick);
   }
   refresh() {
-    const canvas = globalThis.canvas, source = this.source();
-    const active = this.enabled() && this.ready && this.target && source?.actor?.isOwner && canvas?.ready && !this.target.destroyed;
+    const canvas = globalThis.canvas, target = this.target;
+    const source = this.ready && target && canvas?.ready && this.enabled() ? this.source() : null;
+    const active = source?.actor?.isOwner && !source.destroyed && !target.destroyed;
     this.watch(active ? canvas.app?.ticker : null);
-    const info = active ? tokenDistance(source, this.target, canvas) : null;
-    if (!info || !globalThis.PIXI || !canvas.stage) { this.clear(true); return; }
+    if (!active || !canMeasure(source, target, canvas) || !globalThis.PIXI || !canvas.stage) {
+      this.clear(true);
+      return;
+    }
+    const {grid} = canvas;
+    const units = canvas.scene?.grid?.units ?? "";
+    const endpoints = [source, target];
+    const measurement = [units, grid?.sizeX, grid?.sizeY, grid?.distance, grid?.diagonals, ...endpoints.flatMap(token => {
+      const {x, y} = token.center;
+      return [x, y, token.x, token.y, token.w, token.h, token.document?.width, token.document?.height, token.document?.shape];
+    })].join(",");
+    if (measurement !== this.measurementKey || source !== this.measuredSource || grid !== this.measuredGrid) {
+      this.measurementKey = measurement;
+      this.measuredSource = source;
+      this.measuredGrid = grid;
+      this.distance = tokenDistance(source, target, canvas);
+      this.geometryKey = null;
+    }
+    const info = this.distance;
+    if (!info) {
+      if (this.container) this.destroyGraphic();
+      return;
+    }
     if (!this.container) {
       this.container = new PIXI.Container(); this.container.eventMode = "none";
       this.line = this.container.addChild(new PIXI.Graphics());
@@ -114,29 +140,33 @@ export class DistanceOverlay {
       this.label.anchor.set(0.5); canvas.stage.addChild(this.container);
     }
     const scale = Math.max(0.01, canvas.stage.scale?.x ?? 1);
-    const key = [info.start.x, info.start.y, info.end.x, info.end.y, scale, ...[source, this.target].flatMap((token) => {
-      const mesh = token.mesh, rect = mesh?.canvasBounds ?? bounds(token, canvas.grid), transform = mesh?.canvasTransform;
+    const key = [scale, ...endpoints.flatMap((token) => {
+      const mesh = token.mesh, rect = mesh?.canvasBounds ?? bounds(token, grid), transform = mesh?.canvasTransform;
       return [rect.x, rect.y, rect.width, rect.height, transform?.a, transform?.b, transform?.c, transform?.d, transform?.tx, transform?.ty, mesh?.texture?._updateID];
     })].join(",");
-    if (key !== this.geometryKey) {
-      this.geometryKey = key;
-      this.segments = visibleDistanceSegments(info.start, info.end, [source, this.target], canvas.grid, scale);
-      this.line.clear();
-      for (const [width, color, alpha] of [[3.5, 0x111111, 0.4], [2, 0xb0c849, 0.75]]) for (const [start, end] of this.segments) {
-        const steps = 16;
-        for (let i = 0; i < steps; i++) {
-          const a = start + (end - start) * i / steps, b = start + (end - start) * (i + 1) / steps;
-          const opacity = alpha * (0.65 + 0.35 * Math.abs(a + b - 1));
-          const x1 = info.start.x + (info.end.x - info.start.x) * a, y1 = info.start.y + (info.end.y - info.start.y) * a;
-          const x2 = info.start.x + (info.end.x - info.start.x) * b, y2 = info.start.y + (info.end.y - info.start.y) * b;
-          if (this.line.stroke) this.line.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: width / scale, color, alpha: opacity });
-          else this.line.lineStyle(width / scale, color, opacity).moveTo(x1, y1).lineTo(x2, y2);
-        }
+    if (source.mesh?.texture !== this.sourceTexture || target.mesh?.texture !== this.targetTexture) {
+      this.sourceTexture = source.mesh?.texture;
+      this.targetTexture = target.mesh?.texture;
+      this.geometryKey = null;
+    }
+    if (key === this.geometryKey) return;
+    this.geometryKey = key;
+    const segments = visibleDistanceSegments(info.start, info.end, endpoints, grid, scale);
+    this.line.clear();
+    for (const [width, color, alpha] of [[3.5, 0x111111, 0.4], [2, 0xb0c849, 0.75]]) for (const [start, end] of segments) {
+      const steps = 16;
+      for (let i = 0; i < steps; i++) {
+        const a = start + (end - start) * i / steps, b = start + (end - start) * (i + 1) / steps;
+        const opacity = alpha * (0.65 + 0.35 * Math.abs(a + b - 1));
+        const x1 = info.start.x + (info.end.x - info.start.x) * a, y1 = info.start.y + (info.end.y - info.start.y) * a;
+        const x2 = info.start.x + (info.end.x - info.start.x) * b, y2 = info.start.y + (info.end.y - info.start.y) * b;
+        if (this.line.stroke) this.line.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: width / scale, color, alpha: opacity });
+        else this.line.lineStyle(width / scale, color, opacity).moveTo(x1, y1).lineTo(x2, y2);
       }
     }
     this.label.text = Number(info.distance.toFixed(1)) + (info.units ? " " + info.units : "");
     this.label.scale.set(1 / scale);
-    const x = info.end.x, y = (this.target.y ?? info.end.y) - 15 / scale;
+    const x = info.end.x, y = (target.y ?? info.end.y) - 15 / scale;
     this.label.position.set(x, y);
     const width = this.label.width + 16 / scale, height = this.label.height + 8 / scale;
     this.background.clear();
@@ -145,7 +175,12 @@ export class DistanceOverlay {
   }
   clear(keepTicker = false) {
     if (!keepTicker) this.watch(null);
+    this.measurementKey = this.measuredSource = this.measuredGrid = this.distance = null;
+    this.destroyGraphic();
+  }
+  destroyGraphic() {
     this.container?.destroy({ children: true }); this.container = null; this.geometryKey = null;
+    this.sourceTexture = this.targetTexture = null;
   }
   reset() { clearTimeout(this.delay); this.ready = false; this.target = null; this.clear(); }
 }

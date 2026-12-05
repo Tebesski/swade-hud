@@ -1,6 +1,7 @@
 import {t as sbsI18n} from "./i18n.mjs";
 import { rollAttribute, rollSkill } from "./swade.js";
 import { findEdge, withActionEdges } from "./basic-actions.js";
+import { breakFree } from "./grappling.js";
 
 export const EXTRAS = [
   ["falling", sbsI18n("swade-hud.UI.Fallingdamage_1f658c978e"), "fa-person-falling"],
@@ -8,6 +9,8 @@ export const EXTRAS = [
   ["natural-healing", sbsI18n("swade-hud.UI.NaturalHealing_0716896d47"), "fa-heart-pulse"],
   ["fear", sbsI18n("swade-hud.UI.Fearcheck_d7e567f7a8"), "fa-ghost"],
   ["evade", sbsI18n("swade-hud.UI.Evade_53e75daf07"), "fa-person-running"],
+  ["defend", sbsI18n("swade-hud.UI.Defend"), "fa-shield"],
+  ["break-free", sbsI18n("swade-hud.UI.BreakFree"), "fa-link-slash"],
   ["hold", sbsI18n("swade-hud.UI.Hold_8e685d5409"), "fa-hand-back-fist"],
 ];
 
@@ -156,7 +159,12 @@ async function hold(actor, token, {after = false} = {}) {
   return combatant.toggleHold();
 }
 
-const handlers = {falling, "hold-breath": holdBreath, "natural-healing": naturalHealing, fear, evade, hold};
+function defend(actor) {
+  if (!actor.statuses.has("defending")) return actor.toggleActiveEffect("defending", {active: true});
+}
+
+const handlers = {falling, "hold-breath": holdBreath, "natural-healing": naturalHealing, fear, evade, hold,
+  defend, "break-free": breakFree};
 const running = new WeakMap();
 export async function runExtra(actor, token, key, options) {
   if (!actor?.isOwner || !Object.hasOwn(handlers, key)) return;

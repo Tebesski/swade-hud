@@ -47,7 +47,7 @@ export async function toolsTargetDefense(actor, kind) {
   edge(sbsI18n("swade-hud.UI.RiftsUncannyReflexes_96cc6b32c9"), -2, true);
   return modifiers;
 }
-export async function toolsForecast(context, root, damage = false, actionId) {
+export async function toolsForecast(context, root, actionId) {
   const { CharRoll, ItemRoll, gb } = await toolsClasses();
   let { actor, item, skill, attribute } = context;
   if (actor.type === "vehicle") actor = gb.getDriver(actor);
@@ -61,23 +61,11 @@ export async function toolsForecast(context, root, damage = false, actionId) {
   // resource, macro, status, targeting, or form-processing methods for a preview.
   const collector = { actor, item: item ?? false, data: item?.system?.actions, flagUpdate: { usecalled: value("calledshots") },
     addModifier: (value) => { if (value !== undefined && value !== null && value !== "") modifications.push(String(value)); }, addFlavor() {} };
-  CharRoll.prototype.baseModifiers.call(collector, damage);
+  CharRoll.prototype.baseModifiers.call(collector, false);
   collector.addModifier(value("mod") || 0);
   collector.addModifier(value("multiaction") || 0);
   collector.addModifier(({ Light: -2, Medium: -4, Heavy: -6, Total: -8 })[value("cover")] || 0);
   collector.addModifier(({ Dim: -2, Dark: -4, Pitch: -6 })[value("illumination")] || 0);
-  if (damage) {
-    if (!item?.system?.damage && !value("actiondmg")) return null;
-    ItemRoll.prototype.addDmgMod.call(collector);
-    const action = chosen?.type === "damage" ? chosen : item.system.actions?.additional?.[value("actiondmg")];
-    let formula = String(action?.override || item.system.damage || "0");
-    if (action) collector.addModifier(action.modifier);
-    formula = CharRoll.prototype.changeStr.call(collector, formula);
-    const desperate = Number(value("desperate")) || 0;
-    collector.addModifier(desperate === 1 ? 2 : -desperate);
-    if (checked("raise")) formula += "+1d" + (item.system.bonusDamageDie || 6);
-    return { formula: gb.explodeAllDice(formula) + modifications.map((value) => "+(" + gb.explodeAllDice(value) + ")").join(""), damage: true, actor, label: action?.name ? "Damage · " + action.name : "" };
-  }
   if (item) {
     if (item.system.innate) return null;
     ItemRoll.prototype.addSkillMod.call(collector);
