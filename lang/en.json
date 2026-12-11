@@ -1,4 +1,31 @@
 {
+  "swade-hud.CoreRules.ReliableReroll": "Your Support roll was {total}. Use Reliable to reroll for free?",
+  "swade-hud.CoreRules.FearlessFear": "{name} is immune to Fear.",
+  "swade-hud.CoreRules.FearlessIntimidation": "{name} is immune to Intimidation.",
+  "swade-hud.CoreRules.FearHeading": "Fear Check",
+  "swade-hud.CoreRules.FearKind": "Type of Fear",
+  "swade-hud.CoreRules.FearTerror": "Terror",
+  "swade-hud.CoreRules.FearNausea": "Nausea",
+  "swade-hud.CoreRules.FearPenalty": "Fear penalty",
+  "swade-hud.CoreRules.ResolveFear": "Keep the roll and apply the Fear result, or spend a Benny to reroll.",
+  "swade-hud.CoreRules.ApplyFearResult": "Apply result",
+  "swade-hud.CoreRules.FearReroll": "Reroll for Benny ({count})",
+  "swade-hud.CoreRules.PanicMovement": "{name} panics and moves away from the source at full Pace plus the running die.",
+  "swade-hud.CoreRules.BumpsAndBruises": "Bumps & Bruises",
+  "swade-hud.CoreRules.EndBerserk": "End Berserk",
+  "swade-hud.CoreRules.CheckTerrain": "Roll Athletics",
+  "swade-hud.CoreRules.RecordBruise": "Add Fatigue",
+  "swade-hud.CoreRules.TrackExistingBruise": "Track existing Fatigue",
+  "swade-hud.CoreRules.TreatBruises": "Treat with Healing",
+  "swade-hud.CoreRules.RetryBruiseTreatment": "Allow another Healing attempt",
+  "swade-hud.CoreRules.TrackedBruises": "{name} has {count} tracked levels of Fatigue from Bumps & Bruises.",
+  "swade-hud.CoreRules.ShareBruiseTreatment": "Share the Healing roll with an active owner of the patient or the GM.",
+  "swade-hud.CoreRules.BruteResistance": "Brute can use Strength to resist this Athletics Test.",
+  "swade-hud.CoreRules.HealingHour": "one hour",
+  "swade-hud.CoreRules.HealingDays": "{days} days",
+  "swade-hud.CoreRules.HealingDay": "one day",
+  "swade-hud.CoreRules.HealingTitle": "Natural Healing · every {interval}",
+  "swade-hud.CoreRules.HealingCooldown": "Natural Healing becomes available again after {interval}.",
   "SWADEHUD": {
     "settings": {
       "fixTargetedDamageSoak": {
@@ -468,7 +495,10 @@
       "BreakFreeReleased": "Break Free succeeded. The victim is free.",
       "Grappler": "Grappler",
       "Grappled": "Grappled",
-      "GrappleIncomplete": "Couldn't create both grapple effects."
+      "GrappleIncomplete": "Couldn't create both grapple effects.",
+      "OwnedCharacters": "Owned player characters",
+      "BackToCharacters": "Back to owned player characters",
+      "DispositionNeedsToken": "Select a scene token to change its disposition"
     }
   }
 }

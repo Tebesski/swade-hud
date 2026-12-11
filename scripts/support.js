@@ -1,10 +1,32 @@
 import {t as sbsI18n} from "./i18n.mjs";
 import { ATTRIBUTES, MODULE_ID, itemsOf, localize } from "./swade.js";
 import { importSwadeTools } from "./tools-imports.js";
+import { rerollNativeTrait } from "./reaction-reroll.js";
 
 const QUERY = "swade-hud.applySupport";
 const MARKER = "swadeHudSupport";
 const grants = new Map();
+
+export function chooseSupportResult(initial, reroll) {
+  return reroll?.isCritfail || Number.isFinite(reroll?.total) && reroll.total > initial.total ? reroll : initial;
+}
+
+async function reliableRoll(actor, roll) {
+  if (roll.isCritfail || !Number.isFinite(roll.total) || !roll.messageId || typeof roll.reroll !== "function") return roll;
+  const edge = itemsOf(actor, "edge").find(item => item.system.swid === "reliable" || item.name?.trim().toLowerCase() === "reliable");
+  const message = game.messages.get(roll.messageId);
+  const source = message?.rolls?.[0];
+  if (!edge || typeof source?.reroll !== "function") return roll;
+  const title = edge.name;
+  const use = await foundry.applications.api.DialogV2.confirm({
+    window: {title},
+    content: `<p>${foundry.utils.escapeHTML(sbsI18n("swade-hud.CoreRules.ReliableReroll", {total: roll.total}))}</p>`,
+    rejectClose: false
+  });
+  if (!use) return roll;
+  const rerolled = await rerollNativeTrait(message, "free");
+  return chooseSupportResult(roll, rerolled);
+}
 
 function supportTraits(actor) {
   return [
@@ -54,8 +76,9 @@ export async function rollSupport(actor, target, execute) {
   });
   if (!selection) return;
   const [kind, key] = selection.split(":");
-  const roll = await execute();
-  if (!roll) return;
+  const initial = await execute();
+  if (!initial) return;
+  const roll = await reliableRoll(actor, initial);
   if (roll.isCritfail) ui.notifications.info(sbsI18n("swade-hud.UI.SupportcriticallyfailedResolvethe2_24ef021da7"));
   if (roll.isCritfail || !(roll.successes >= 1)) return roll;
   const message = game.messages.get(roll.messageId);

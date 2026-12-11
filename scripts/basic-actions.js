@@ -189,6 +189,16 @@ export function findEdge(actor, ...ids) {
   return itemsOf(actor, "edge").find(item => ids.includes(normalized(item.system.swid)) || ids.includes(normalized(item.name)));
 }
 
+export function isFearless(actor) {
+  return itemsOf(actor, "ability", "ancestry").some(item =>
+    [item.system.swid, item.name].some(value => normalized(value) === "fearless"));
+}
+
+function isSkill(skill, id) {
+  const label = `SWADE.Skills.${id[0].toUpperCase()}${id.slice(1)}`;
+  return normalized(skill.system.swid) === id || [id, normalized(localize(label, id))].includes(normalized(skill.name));
+}
+
 export async function withActionEdges(actor, mods, edges, execute) {
   if (!edges.length || !globalThis.Hooks?.on) return execute();
   const apply = (rollingActor, _trait, _roll, modifiers, options) => {
@@ -228,6 +238,9 @@ export async function rollCommonSkillAction(actor, skill, kind, targetingResolve
   const hustles = kind === "earn" && hustleProvider();
   if (hustles) return hustles.hustle(actor, skill);
   const target = actionTarget();
+  if (kind === "test" && target?.actor && isSkill(skill, "intimidation") && isFearless(target.actor)) {
+    return ui.notifications.info(sbsI18n("swade-hud.CoreRules.FearlessIntimidation", {name: target.name}));
+  }
   const title = COMMON_SKILL_ACTIONS[kind];
   const execute = () => rollSkill(actor, skill.id, {
     title: title + " · " + skill.name, flavour: title,
@@ -268,7 +281,16 @@ async function resolveTest(skill, roll, target) {
   const resolved = receiver.id === game.user.id
     ? await resolveTestRequest(message, game.user)
     : await receiver.query(TEST_QUERY, {messageUuid: message.uuid});
+  if (resolved?.retort && skill.actor?.isOwner && !skill.actor.statuses.has("distracted")) {
+    await skill.actor.toggleActiveEffect("distracted", {active: true});
+  }
   if (resolved && !message.getFlag(MODULE_ID, "testResolved")) await message.setFlag(MODULE_ID, "testResolved", true);
+}
+
+export function retortApplies(defender, skill, resistance, total) {
+  if (!resistance || resistance.isCritfail || !Number.isFinite(resistance.total) || !Number.isFinite(total)
+    || resistance.total - total < 4 || !findEdge(defender, "retort")) return false;
+  return isSkill(skill, "intimidation") || isSkill(skill, "taunt");
 }
 
 async function resolveTestRequest(message, user) {
@@ -286,26 +308,37 @@ async function resolveTestRequest(message, user) {
     || roll?.rollType !== "trait" || roll.isCritfail || !Number.isFinite(roll.total)) {
     throw new Error(sbsI18n("swade-hud.UI.ResolvingaTestrequiresavalid_2845c8af3d"));
   }
-  const operation = resistTest(message, request, key, roll.total);
+  const operation = resistTest(message, request, skill, key, roll.total);
   testResolutions.set(message.id, operation);
   try { return await operation; }
   finally { testResolutions.delete(message.id); }
 }
 
-async function resistTest(message, {targetUuid, choice}, key, total) {
+async function resistTest(message, {targetUuid, choice}, skill, key, total) {
   const token = await foundry.utils.fromUuid(targetUuid);
   const defender = token?.actor;
   if (token?.documentName !== "Token" || !defender?.isOwner || !defender.system.attributes?.[key]) {
     throw new Error(sbsI18n("swade-hud.UI.TheTesttargetisnolonger_6c13108875"));
   }
-  const resistance = await rollAttribute(defender, key, {title: "Resist Test · " + token.name, flavour: sbsI18n("swade-hud.UI.ResistTest_040c5663d2"), effectFlags: ["test"]});
+  const title = "Resist Test · " + token.name;
+  if (key !== "strength" && isSkill(skill, "athletics") && findEdge(defender, "brute")) {
+    const brute = await foundry.applications.api.DialogV2.wait({
+      window: {title}, content: `<p>${sbsI18n("swade-hud.CoreRules.BruteResistance")}</p>`, rejectClose: false,
+      buttons: [key, "strength"].filter(id => defender.system.attributes[id]).map(id => ({
+        action: id, label: localize(ATTRIBUTES.find(([attribute]) => attribute === id)[1], id), default: id === key
+      }))
+    });
+    if (![key, "strength"].includes(brute)) return false;
+    key = brute;
+  }
+  const resistance = await rollAttribute(defender, key, {title, flavour: sbsI18n("swade-hud.UI.ResistTest_040c5663d2"), effectFlags: ["test"]});
   if (!resistance) return false;
   if (resistance.isCritfail || resistance.total < total) {
     if (!defender.statuses.has(choice)) await defender.toggleActiveEffect(choice, {active: true});
     if (total - resistance.total >= 4) await game.messages.get(resistance.messageId)?.setFlag(MODULE_ID, "testRaise", true);
   }
   if (message.author.id === game.user.id || game.user.isGM) await message.setFlag(MODULE_ID, "testResolved", true);
-  return true;
+  return {retort: retortApplies(defender, skill, resistance, total)};
 }
 
 export function registerTestQuery() {

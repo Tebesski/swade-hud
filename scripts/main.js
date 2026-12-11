@@ -1,4 +1,4 @@
-import { SwadeHUD } from "./hud.js";
+import { SwadeHUD, isOwnedPlayerCharacter } from "./hud.js";
 import { MODULE_ID, useItem } from "./swade.js";
 import { initializePrototypeSize, onActorSizeChange, onSizeEffectChange, preparePrototypeSizeUpdate } from "./scale.js";
 import { registerSettings, migrateSettings } from "./settings.js";
@@ -16,6 +16,7 @@ import { consumeSupport, installToolsSupport, markSupportRoll, registerSupportQu
 import { renderGrappleCard } from "./grapple-chat.js";
 import { decorateBreakFreeMessage, markBreakFreeRoll, onGrappleEffect, renderBreakFreeResult, resolveOpposedBreakFree } from "./grappling.js";
 import { installToolsRunning } from "./running.js";
+import { registerBruiseTreatment } from "./bumps-and-bruises.js";
 
 const hud = new SwadeHUD();
 let advancedTargeting = false;
@@ -74,6 +75,7 @@ Hooks.once("init", () => {
   registerSettings();
   registerSupportQuery();
   registerTestQuery();
+  registerBruiseTreatment();
   game.modules.get(MODULE_ID).api = hud;
 });
 Hooks.once("setup", registerMountedStatus);
@@ -97,19 +99,28 @@ Hooks.on("controlToken", (token, controlled) => {
 });
 Hooks.on("updateWorldTime", () => hud.refreshEffectTime());
 for (const hook of ["canvasReady", "renderHotbar", "createToken", "deleteToken",
-  "updateCombat", "deleteCombat", "updateCombatant", "deleteCombatant"]) Hooks.on(hook, () => hud.schedule());
+  "updateCombat", "deleteCombat", "createCombatant", "deleteCombatant"]) Hooks.on(hook, () => hud.schedule());
+Hooks.on("updateCombatant", (combatant, changes) => {
+  if (combatant.token !== hud.token?.document && combatant.actor !== hud.actor) return;
+  if (["defeated", "group", "groupId", "actorId", "tokenId"].some(key => Object.hasOwn(changes, key))
+    || ["roundHeld", "turnLost"].some(key => Object.hasOwn(changes.system ?? {}, key))) hud.schedule();
+});
 const spatialTokenFields = new Set(["_id", "x", "y", "elevation", "rotation", "movement"]);
 Hooks.on("updateToken", (token, changes) => {
   if (token.parent !== canvas.scene || !Object.keys(changes).some(key => !spatialTokenFields.has(key))) return;
   if (token === hud.token?.document || token.object?.controlled) hud.schedule();
 });
 Hooks.on("canvasTearDown", () => { hud.forgetToken(); hud.hide(); });
+Hooks.on("createActor", actor => { if (!actor.pack && isOwnedPlayerCharacter(actor)) hud.schedule(); });
 for (const hook of ["updateActor", "deleteActor", "createItem", "updateItem", "deleteItem",
   "createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) {
   Hooks.on(hook, (document, changed) => {
     const actor = document.documentName === "Actor" ? document
       : document.actor ?? document.parent?.actor ?? document.parent;
     if (actor && (actor.uuid === hud.actor?.uuid || actor.uuid === hud.effectPanels.actor?.uuid)) return hud.schedule();
+    if (document.documentName === "Actor" && !document.pack && !document.isToken
+      && (document.type === "character" || Object.hasOwn(changed ?? {}, "type"))
+      && (!hud.actor || hook === "deleteActor" || changed?.ownership || changed?.type)) return hud.schedule();
     const item = document.documentName === "Item" ? document
       : document.documentName === "ActiveEffect" && document.parent?.documentName === "Item" ? document.parent : null;
     if ((changed?.ownership && globalThis.canvas?.tokens?.controlled.some(token => token.actor?.id === actor?.id))
@@ -122,6 +133,7 @@ Hooks.on("updateUser", (user, changed) => {
     && (changed.flags?.swade || Object.hasOwn(changed, "flags.swade.bennies"))) hud.schedule();
 });
 window.addEventListener("resize", () => {
+  hud.reservePlayersSpace();
   hud.positionSidebar();
   hud.description?.positionAtShortcut?.();
   hud.effectPanels.positionTooltip();

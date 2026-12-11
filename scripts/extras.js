@@ -2,12 +2,16 @@ import {t as sbsI18n} from "./i18n.mjs";
 import { rollAttribute, rollSkill } from "./swade.js";
 import { findEdge, withActionEdges } from "./basic-actions.js";
 import { breakFree } from "./grappling.js";
+import { fear } from "./fear.js";
+import { bumpsAndBruises } from "./bumps-and-bruises.js";
 
 export const EXTRAS = [
   ["falling", sbsI18n("swade-hud.UI.Fallingdamage_1f658c978e"), "fa-person-falling"],
   ["hold-breath", sbsI18n("swade-hud.UI.Holdbreath_90932dc968"), "fa-lungs"],
   ["natural-healing", sbsI18n("swade-hud.UI.NaturalHealing_0716896d47"), "fa-heart-pulse"],
   ["fear", sbsI18n("swade-hud.UI.Fearcheck_d7e567f7a8"), "fa-ghost"],
+  ["bumps-and-bruises", sbsI18n("swade-hud.CoreRules.BumpsAndBruises"), "fa-bandage"],
+  ["end-berserk", sbsI18n("swade-hud.CoreRules.EndBerserk"), "fa-hand"],
   ["evade", sbsI18n("swade-hud.UI.Evade_53e75daf07"), "fa-person-running"],
   ["defend", sbsI18n("swade-hud.UI.Defend"), "fa-shield"],
   ["break-free", sbsI18n("swade-hud.UI.BreakFree"), "fa-link-slash"],
@@ -86,6 +90,17 @@ export function naturalHealingCooldown(actor) {
   });
 }
 
+export function naturalHealingInterval(actor, fastHealing, fastHealer = findEdge(actor, "fast-healer")) {
+  if (fastHealing && actor.isWildcard) {
+    const regenerates = actor.items.some(item => ["ability", "ancestry"].includes(item.type)
+      && /^(?:(?:fast|slow)-)?regeneration(?:-(?:fast|slow))?$/.test(item.system.swid || item.name?.trim().toLowerCase()));
+    return regenerates ? {value: 1, label: sbsI18n("swade-hud.CoreRules.HealingHour")}
+      : {value: 24, label: sbsI18n("swade-hud.CoreRules.HealingDay")};
+  }
+  const days = fastHealer ? 3 : 5;
+  return {value: days * 24, label: sbsI18n("swade-hud.CoreRules.HealingDays", {days})};
+}
+
 async function naturalHealing(actor) {
   const money = game.modules.get("swade-better-money")?.api;
   if (money?.canHealNaturally?.(actor) === false) {
@@ -95,14 +110,16 @@ async function naturalHealing(actor) {
   if (!actor.system.wounds?.value) return ui.notifications.info(sbsI18n("swade-hud.UI.Thisactorhasnowoundsto_b56a16480e"));
   const edge = findEdge(actor, "fast-healer");
   const additionalMods = [];
-  const title = "Natural Healing · every " + (edge ? 3 : 5) + " days";
+  const registered = game.settings.settings.has("swade-better-setting.fastHealing");
+  const interval = naturalHealingInterval(actor, registered && game.settings.get("swade-better-setting", "fastHealing"), edge);
+  const title = sbsI18n("swade-hud.CoreRules.HealingTitle", {interval: interval.label});
   const roll = await withActionEdges(actor, additionalMods, edge ? [[edge, 2]] : [],
     () => rollAttribute(actor, "vigor", {title, flavour: sbsI18n("swade-hud.UI.NaturalHealing_0716896d47"), additionalMods}));
   if (!roll || !actor.isOwner) return;
   await actor.createEmbeddedDocuments("ActiveEffect", [{
     name: HEALING_COOLDOWN, type: "base", img: "icons/svg/clockwork.svg", showIcon: 2,
-    description: sbsI18n("swade-hud.UI.NaturalHealingbecomesavailableafter12_0faac18c16"), origin: actor.uuid,
-    duration: {value: 12, units: "hours"}, start: CONFIG.ActiveEffect.documentClass.getEffectStart(),
+    description: sbsI18n("swade-hud.CoreRules.HealingCooldown", {interval: interval.label}), origin: actor.uuid,
+    duration: {value: interval.value, units: "hours"}, start: CONFIG.ActiveEffect.documentClass.getEffectStart(),
     system: {changes: [], removeEffect: true}, flags: {"swade-hud": {naturalHealingCooldown: true}},
   }]);
   const {value, max} = actor.system.wounds;
@@ -117,18 +134,10 @@ async function naturalHealing(actor) {
   }
 }
 
-async function fear(actor, token) {
-  const pack = game.packs.get("swade-core-rules.swade-macros");
-  const index = await pack?.getIndex();
-  const entry = index?.find(document => document.name === "Fear Table");
-  const macro = entry && await pack.getDocument(entry._id);
-  if (!macro) throw new Error(sbsI18n("swade-hud.UI.EnableSavageWorldsAdventureEditionCore_32904bdb2c"));
-  return macro.execute({actor, token: token?.object});
-}
-
 function evade(actor) {
   const edge = findEdge(actor, "improved-dodge");
-  const additionalMods = [{label: sbsI18n("swade-hud.UI.Evasion_3643dd816b"), value: -2}];
+  const uncanny = game.modules.get("swade-better-setting")?.api?.fantasyEvasion?.(actor);
+  const additionalMods = uncanny ? [] : [{label: sbsI18n("swade-hud.UI.Evasion_3643dd816b"), value: -2}];
   return withActionEdges(actor, additionalMods, edge ? [[edge, 2]] : [],
     () => rollAttribute(actor, "agility", {title: sbsI18n("swade-hud.UI.Evade_53e75daf07"), flavour: sbsI18n("swade-hud.UI.Evade_53e75daf07"), additionalMods}));
 }
@@ -163,7 +172,8 @@ function defend(actor) {
   if (!actor.statuses.has("defending")) return actor.toggleActiveEffect("defending", {active: true});
 }
 
-const handlers = {falling, "hold-breath": holdBreath, "natural-healing": naturalHealing, fear, evade, hold,
+const handlers = {falling, "hold-breath": holdBreath, "natural-healing": naturalHealing, fear, "bumps-and-bruises": bumpsAndBruises, evade, hold,
+  "end-berserk": actor => game.modules.get("swade-better-combat")?.api?.endBerserk?.(actor),
   defend, "break-free": breakFree};
 const running = new WeakMap();
 export async function runExtra(actor, token, key, options) {

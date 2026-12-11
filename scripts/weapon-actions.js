@@ -44,13 +44,15 @@ export function weaponFiringOptions(item) {
 
 export function weaponActionLabel(item, key, action) {
   const rof = item.type === "weapon" && action.type === "trait" && Number(action.dice) > 1;
-  const label = action.name || (rof ? `RoF ${action.dice}` : key);
+  const attachmentToggle = key.startsWith(ATTACHMENT_TOGGLE_PREFIX);
+  const name = attachmentToggle || key === "bc-gear-toggle" ? action.name?.replace(/^Toggle:\s*/i, "") : action.name;
+  const label = name || (rof ? `RoF ${action.dice}` : key);
   const shots = Number(action.resourcesUsed ?? (rof ? 1 : 0));
   if (item.type === "weapon" && shots > 0) {
     const cost = ` (${shots})`;
     if (!label.endsWith(cost)) return label + cost;
   }
-  if (!key.startsWith(ATTACHMENT_TOGGLE_PREFIX)) return label;
+  if (!attachmentToggle) return label;
   const attachment = item.actor?.items.get(key.slice(ATTACHMENT_TOGGLE_PREFIX.length));
   if (attachment?.type !== `${BETTER_COMBAT}.attachment`) return label;
   return label + (attachment.getFlag(BETTER_COMBAT, "attachmentOff") === true ? " (OFF)" : " (ON)");

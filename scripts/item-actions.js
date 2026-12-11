@@ -145,6 +145,12 @@ export function renderItemActions(actor, item, refresh, { compact = false, confi
       button("Damage: " + damage, "fa-burst", "damage");
     }
   }
+  const fantasy = !configuredOnly && !usable
+    ? game.modules.get("swade-better-setting")?.api?.fantasyItemActions?.(item) ?? [] : [];
+  if (fantasy.length) {
+    row("fantasy-actions");
+    for (const action of fantasy) button(action.label, action.icon.replace(/^fa-solid /, ""), action.id).disabled = !!action.disabled;
+  }
   group.addEventListener("click", async (event) => {
     const target = event.target.closest("button[data-popup-action]");
     if (!target || target.disabled || !actor.isOwner || item.parent?.uuid !== actor.uuid) return;
@@ -152,7 +158,9 @@ export function renderItemActions(actor, item, refresh, { compact = false, confi
     event.stopPropagation();
     target.disabled = true;
     try {
-      if (usable) {
+      const action = fantasy.find(entry => entry.id === target.dataset.popupAction);
+      if (action) await action.execute();
+      else if (usable) {
         await usable.actions.find(action => action.key === target.dataset.popupAction)?.execute();
       } else if (item.type === "skill") {
         if (target.dataset.popupAction === "roll") await rollSkill(actor, item.id);

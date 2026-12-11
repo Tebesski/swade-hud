@@ -89,6 +89,7 @@ import {
 } from "./scale.js"
 
 const ITEM_CONTEXT_TARGET = ".item[data-item-id], .variants[data-item-id]"
+export const isOwnedPlayerCharacter = actor => actor?.type === "character" && actor.isOwner
 
 const validShortcutSlot = index => Number.isInteger(index) && index >= 0 && index < 18
 function toggleFavorite(saved, id) {
@@ -191,6 +192,9 @@ export class SwadeHUD {
    actor = null
    token = null
    element = null
+   characterPicker = null
+   pickedActorId = null
+   pickerForced = false
    sidebar = null
    activeSidebar = null
    description = null
@@ -320,6 +324,14 @@ export class SwadeHUD {
    }
 
    resolveToken() {
+      if (this.pickerForced) return null
+      if (this.pickedActorId) {
+         const actor = this.pickedActor
+         if (!actor) return null
+         const layer = globalThis.canvas?.tokens
+         const matches = token => this.ownsToken(token) && token.actor.uuid === actor.uuid
+         return layer?.controlled?.find(matches) ?? layer?.placeables?.find(matches) ?? null
+      }
       const scene = globalThis.canvas?.scene?.id ?? "canvas"
       if (this.lastScene !== scene) this.forgetToken()
       const controlled = (globalThis.canvas?.tokens?.controlled ?? []).filter(
@@ -342,6 +354,8 @@ export class SwadeHUD {
    }
    rememberToken(token) {
       if (!this.ownsToken(token)) return
+      this.pickedActorId = null
+      this.pickerForced = false
       this.lastOwnedTokenId = token.id
       this.lastScene = globalThis.canvas?.scene?.id ?? "canvas"
    }
@@ -349,19 +363,41 @@ export class SwadeHUD {
       this.lastOwnedTokenId = null
       this.lastScene = globalThis.canvas?.scene?.id ?? "canvas"
    }
+   get pickedActor() {
+      const actor = this.pickedActorId && game.actors?.get(this.pickedActorId)
+      return isOwnedPlayerCharacter(actor) ? actor : null
+   }
+   openCharacter(actorId, focus) {
+      if (!isOwnedPlayerCharacter(game.actors?.get(actorId))) return this.render()
+      this.pickedActorId = actorId
+      this.pickerForced = false
+      this.forgetToken()
+      this.render()
+      if (focus) this.element?.querySelector('[data-action="show-character-picker"]')?.focus()
+   }
+   showCharacterPicker(focus) {
+      const actorId = this.pickedActorId ?? this.token?.document?.actorId ?? this.actor?.id
+      this.pickedActorId = null
+      this.pickerForced = true
+      this.forgetToken()
+      this.render()
+      if (focus && this.characterPicker) {
+         const portrait = actorId && this.characterPicker.querySelector(`[data-actor-id="${CSS.escape(actorId)}"]`)
+         const focusTarget = portrait || this.characterPicker.querySelector("button")
+         focusTarget?.focus()
+      }
+   }
    render() {
       if (!Number.isInteger(this.page) || this.page < 0 || this.page > 2)
          this.page = 0
       const token = this.resolveToken()
-      const actor = token?.actor
-      if (
-         !this.ownsToken(token) ||
-         !actor ||
-         !["character", "npc", "vehicle", "group"].includes(actor.type)
-      ) {
-         this.hide()
-         return
+      const actor = token?.actor ?? this.pickedActor
+      if (!actor?.isOwner || !["character", "npc", "vehicle", "group"].includes(actor.type)) {
+         if (this.element || !this.characterPicker) this.hide()
+         else this.effectPanels.renderSidebar(game.user.character?.isOwner ? game.user.character : null)
+         return this.renderCharacterPicker()
       }
+      this.removeCharacterPicker()
       if (this.actor?.uuid !== actor.uuid) {
          this.page = 0
          this.closeSidebar()
@@ -417,6 +453,7 @@ export class SwadeHUD {
    }
 
    hide() {
+      this.removeCharacterPicker()
       this.layoutObserver?.disconnect()
       this.layoutObserver = null
       this.layoutHost?.style.removeProperty("--swade-hud-players-space")
@@ -445,12 +482,55 @@ export class SwadeHUD {
       )
    }
 
+   renderCharacterPicker() {
+      const actors = game.actors?.filter(isOwnedPlayerCharacter) ?? []
+      if (!actors.length) return this.removeCharacterPicker()
+      actors.sort((a, b) => a.name.localeCompare(b.name))
+      const picker = this.characterPicker ?? node("div", "swade-hud-element advanced")
+      if (!this.characterPicker) {
+         picker.id = "swade-hud-character-picker"
+         picker.setAttribute("role", "group")
+         picker.setAttribute("aria-label", sbsI18n("swade-hud.UI.OwnedCharacters"))
+         this.bind(picker)
+         const parent = document.getElementById("interface") ?? document.body
+         parent.append(picker)
+         this.characterPicker = picker
+         this.layoutObserver = new ResizeObserver(() => this.reservePlayersSpace())
+         this.layoutObserver.observe(picker)
+      }
+      const focusedId = picker.contains(document.activeElement) && document.activeElement.dataset.actorId
+      const cards = actors.map(actor => {
+         const button = node("button", "character-card")
+         button.type = "button"
+         button.dataset.action = "open-character-hud"
+         button.dataset.actorId = actor.id
+         const image = node("img", "character-image")
+         image.src = actor.img || "icons/svg/mystery-man.svg"
+         image.alt = ""
+         button.append(image, node("span", "character-name", actor.name))
+         return button
+      })
+      picker.replaceChildren(...cards)
+      if (focusedId) cards.find(card => card.dataset.actorId === focusedId)?.focus({preventScroll: true})
+      this.reservePlayersSpace()
+   }
+
+   removeCharacterPicker() {
+      if (!this.characterPicker) return
+      this.characterPicker.remove()
+      this.characterPicker = null
+      this.layoutObserver?.disconnect()
+      this.layoutObserver = null
+      this.layoutHost?.style.removeProperty("--swade-hud-players-space")
+      this.layoutHost = null
+   }
+
    reservePlayersSpace() {
       const host = document.getElementById("interface")
-      if (!host || !this.element?.isConnected) return
-      // PF2e HUD occupies the left column below Players. Reserve its unscaled
-      // height here while the HUD itself remains an independent overlay.
-      const space = Math.ceil(this.element.offsetHeight + 8) + "px"
+      const dock = this.element ?? this.characterPicker
+      if (!dock?.isConnected) return
+      if (!host) return
+      const space = Math.ceil(dock.offsetHeight + 8) + "px"
       if (host.style.getPropertyValue("--swade-hud-players-space") !== space)
          host.style.setProperty("--swade-hud-players-space", space)
       this.layoutHost = host
@@ -468,6 +548,8 @@ export class SwadeHUD {
       )
       menu.append(effects)
       const group = node("div", "group")
+      if (game.actors?.some(isOwnedPlayerCharacter))
+         link(group, "show-character-picker", "fa-arrow-turn-left", "", sbsI18n("swade-hud.UI.BackToCharacters"))
       link(
          group,
          "toggle-avatar",
@@ -678,13 +760,19 @@ export class SwadeHUD {
       )
       const disposition = panel(root, "alliance")
       const detailsValue = dispositionDetails(this.token?.document?.disposition)
-      this.statLink(
+      const dispositionControl = this.statLink(
          disposition,
          "disposition",
          detailsValue.icon,
-         detailsValue.letter,
+         this.token ? detailsValue.letter : "—",
          "Disposition",
       )
+      if (!this.token) {
+         dispositionControl.classList.add("disabled")
+         dispositionControl.setAttribute("aria-disabled", "true")
+         dispositionControl.tabIndex = -1
+         disposition.title = sbsI18n("swade-hud.UI.DispositionNeedsToken")
+      }
       const resources = panel(root, "resources")
       const pools = powerPools(actor).filter(
          ([name]) => !powerPoolUsesNoPP(actor, name),
@@ -1658,6 +1746,8 @@ export class SwadeHUD {
    utilitiesSidebar(list) {
       header(list, "Extras")
       for (const [key, label, glyph] of EXTRAS) {
+         if (key === "end-berserk" && !this.actor?.statuses?.has("berserk"))
+            continue
          const row = node("div", "row")
          row.dataset.filterValue = label.toLocaleLowerCase()
          const control = link(row, "extra", glyph, label, label, { extra: key })
@@ -1814,16 +1904,23 @@ export class SwadeHUD {
       }
       if (combat?.canManageCharge?.(item))
          link(controls, "manage-charges", "fa-retweet fa-arrows-retweet", "", "Manage charges", {itemId: item.id})
+      const gearControls = game.modules.get("swade-allods")?.api?.hasGearControls?.(item)
+      if (gearControls)
+         link(controls, "gear-controls", "fa-play", "", `Open Gear Controls for ${item.name}`, {itemId: item.id})
       const actions = itemShortcutActions(this.actor, item, {includeResistance: true})
       if (item.type === "consumable" || actions.length) {
-         link(
+         const direct = actions.length === 1 ? actions[0] : null
+         const toggle = direct?.key === "bc-gear-toggle"
+         const use = link(
             controls,
             actions.length ? "inventory-action" : "consume",
-            "fa-play",
+            gearControls ? "fa-bolt" : "fa-play",
             "",
-            sbsI18n("swade-hud.UI.Useitem_1e14a7f3be"),
+            toggle ? item.system.actions.additional[direct.key].name
+               : gearControls && direct ? direct.label : sbsI18n("swade-hud.UI.Useitem_1e14a7f3be"),
             { itemId: item.id, itemAction: "formula" },
          )
+         if (toggle) use.setAttribute("aria-pressed", Boolean(item.flags["swade-better-combat"]?.gearToggleState?.id))
       }
       if ("equipStatus" in item.system) {
          const [, mode, glyph] =
@@ -2306,10 +2403,13 @@ export class SwadeHUD {
       event.preventDefault()
       event.stopPropagation()
       const data = target.dataset
+      const action = data.action
+      if (action === "open-character-hud") return this.openCharacter(data.actorId, event.detail === 0)
+      if (action === "show-character-picker") return this.showCharacterPicker(event.detail === 0)
+      if (!this.actor) return
       const item = this.actor.items.get(
          data.itemId ?? target.closest("[data-item-id]")?.dataset.itemId,
       )
-      const action = data.action
       if (action === "sidebar") {
          if (data.sidebar === this.activeSidebar) this.closeSidebar()
          else {
@@ -2379,6 +2479,11 @@ export class SwadeHUD {
             return item && game.modules.get("swade-better-combat")?.api?.openAttachments?.(item)
          case "manage-charges":
             return item && game.modules.get("swade-better-combat")?.api?.openChargeManager(item)
+         case "gear-controls": {
+            const allods = game.modules.get("swade-allods")?.api
+            if (allods?.hasGearControls?.(item)) return allods.openGearControls(item).catch(error => this.report(error))
+            break
+         }
          case "power-timers":
             return game.modules
                .get("swade-better-powers")

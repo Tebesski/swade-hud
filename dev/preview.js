@@ -1565,6 +1565,34 @@ document.querySelector("#checks").onclick = async (event) => {
     actor.system.wildcard=false;hud.render();
     assert("NPC Extras without Bennies also display the GM pool", bennyRow().querySelector(".fa-circle-g") && bennyRow().querySelector(".resource-value").textContent==="4");
     actor.type=previousNpc.type;actor.system.wildcard=previousNpc.wildcard;actor.system.bennies.value=previousNpc.bennies;hud.render();
+    const offScene={...actor,id:"off-scene",uuid:"Actor.off-scene",name:"Zora",img:"icons/svg/mystery-man.svg"};
+    const actorList=[offScene,actor,{...actor,id:"unowned-pc",isOwner:false},{...actor,id:"only-npc",type:"npc"}];
+    game.actors=Object.assign(actorList,{get:id=>actorList.find(entry=>entry.id===id)});
+    canvas.tokens.controlled=[];
+    hud.forgetToken();
+    hud.render();
+    const picker=()=>document.querySelector("#swade-hud-character-picker");
+    const portrait=id=>picker().querySelector(`[data-actor-id="${id}"]`);
+    const back=()=>hud.element?.querySelector('[data-panel="menu"] [data-action="show-character-picker"]');
+    assert("Picker lists only owned player characters alphabetically", [...picker().querySelectorAll("button")]
+      .map(button=>button.dataset.actorId).join()===actor.id+",off-scene" && !hud.element);
+    assert("Picker is docked at the bottom left with the native hotbar in place", hotbar.parentElement.id==="ui-bottom"
+      && Math.abs(picker().getBoundingClientRect().bottom - (innerHeight - 5)) < 1);
+    assert("Portraits have visible names and character artwork without hover tooltips",
+      portrait(actor.id).textContent===actor.name && !portrait(actor.id).hasAttribute("data-tooltip-text")
+      && portrait(actor.id).querySelector("img").getAttribute("src")===actor.img);
+    portrait(offScene.id).click();
+    assert("Off-scene portrait opens its persistent HUD without a token", !picker() && hud.actor===offScene
+      && !hud.token && document.activeElement===back());
+    back().click();
+    assert("Back arrow returns keyboard focus to the same portrait", !hud.element && document.activeElement===portrait(offScene.id));
+    portrait(actor.id).click();
+    assert("Picking an owned character with a token resolves that token", hud.actor===actor && hud.token===token);
+    canvas.tokens.controlled=[token];
+    back().click();hud.render();
+    assert("Back arrow stays in the picker during refresh with a token still controlled", !!picker() && !hud.element);
+    hud.rememberToken(token);hud.render();
+    assert("A subsequent scene token selection opens its HUD again", !picker() && hud.token===token);
     assert("No runtime errors", !calls.some((call) => call.method === "error"));
     result.textContent = results.join("\n");
   } catch(error) { result.textContent = results.join("\n") + "\nFAIL " + error.message; console.error(error); }

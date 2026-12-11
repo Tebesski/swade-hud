@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { recoverShaken } from "../scripts/swade.js";
+import {naturalHealingInterval, runExtra} from "../scripts/extras.js";
+import {fearOutcome} from "../scripts/fear.js";
 
 describe("Shaken recovery", () => {
   let actor, calls;
@@ -63,4 +65,46 @@ describe("Shaken recovery", () => {
     await recoverShaken(actor);
     assert.deepEqual(calls,[["status","shaken",{active:false}]]);
   });
+});
+it("uses the core Natural Healing intervals and applies Fast Healing only to Wild Cards", () => {
+  const fastHealer = {type: "edge", name: "Fast Healer", system: {swid: "fast-healer"}};
+  const regeneration = {type: "ability", name: "Regeneration (Slow)", system: {swid: "slow-regeneration"}};
+  assert.equal(naturalHealingInterval({items: []}, false).value, 120);
+  assert.equal(naturalHealingInterval({items: [fastHealer]}, true).value, 72);
+  assert.equal(naturalHealingInterval({isWildcard: true, items: [fastHealer]}, true).value, 24);
+  assert.equal(naturalHealingInterval({isWildcard: true, items: [fastHealer, regeneration]}, true).value, 1);
+});
+
+it("skips the Fear check for Fearless, and passes a Wild Card's critical failure and source penalty to the existing table", async () => {
+  const actor = {name: "Guard", isOwner: true, isWildcard: true, items: [], system: {}, statuses: new Set(),
+    rollAttribute: async (key, options) => {
+      assert.equal(key, "spirit");
+      assert.equal(options.additionalMods[0].value, -2);
+      return {successes: 0, isCritfail: true};
+    }};
+  const results = [];
+  let render;
+  const input = {value: 0};
+  globalThis.Hooks = {on: (_event, callback) => { render = callback; return 17; }, off: (_event, id) => assert.equal(id, 17)};
+  globalThis.foundry = {applications: {api: {DialogV2: {prompt: async () => ({kind: "terror", penalty: -2})}}}};
+  globalThis.game = {settings: {get: () => false}, modules: new Map([["swade-core-rules", {
+    api: {macros: {coreFearDialog: target => render({
+      element: {querySelector: () => ({click: () => results.push({target, table: input.value})})}
+    }, {classList: {contains: () => true}, querySelector: () => input})}}
+  }]])};
+  globalThis.ui = {notifications: {info: text => results.push(text)}};
+  await runExtra(actor, null, "fear");
+  assert.deepEqual(results, [{target: actor, table: 4}]);
+  actor.items.push({name: "Fearless", type: "ability", system: {}});
+  await runExtra(actor, null, "fear");
+  assert.deepEqual(results.slice(1), ["Guard is immune to Fear."]);
+  delete globalThis.Hooks;
+});
+
+it("applies separate SWADE outcomes for Nausea, Wild Card Terror and Extra panic", () => {
+  assert.deepEqual(fearOutcome("terror", true, false, 1), {table: false});
+  assert.deepEqual(fearOutcome("nausea", true, false, 0), {shaken: true, fatigue: true, table: false});
+  assert.deepEqual(fearOutcome("nausea", false, true, 0), {shaken: true, fatigue: true, table: true});
+  assert.deepEqual(fearOutcome("terror", false, true, 0), {shaken: true, panic: true, table: false});
+  assert.deepEqual(fearOutcome("terror", true, true, 0), {table: true, bonus: 2});
 });

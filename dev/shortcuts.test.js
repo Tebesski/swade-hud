@@ -97,9 +97,9 @@ describe("weapon firing options", () => {
     const attachment = {type: combat + ".attachment",
       getFlag: (scope, key) => scope === combat && key === "attachmentOff" ? off : undefined};
     const item = {...weapon, actor: {items: new Map([["suppressor", attachment]])}};
-    assert.equal(weaponActionLabel(item, suppressorKey, additional[suppressorKey]), "Toggle: Suppressor (ON)");
+    assert.equal(weaponActionLabel(item, suppressorKey, additional[suppressorKey]), "Suppressor (ON)");
     off = true;
-    assert.equal(weaponActionLabel(item, suppressorKey, additional[suppressorKey]), "Toggle: Suppressor (OFF)");
+    assert.equal(weaponActionLabel(item, suppressorKey, additional[suppressorKey]), "Suppressor (OFF)");
   });
 });
 
