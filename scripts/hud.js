@@ -107,6 +107,7 @@ const EQUIPMENT_MODES = [
    [4, "MainHand", "fa-hand-paper fa-flip-horizontal"],
    [5, "TwoHands", "fa-sign-language"],
 ]
+const PORTRAITS_PER_PAGE = 3
 
 function styleTier(item, parts) {
    game.modules?.get?.("swade-better-money")?.api?.styleItemTier?.(item, parts)
@@ -193,6 +194,8 @@ export class SwadeHUD {
    token = null
    element = null
    characterPicker = null
+   characterPickerPage = 0
+   pickerHotbar = null
    pickedActorId = null
    pickerForced = false
    sidebar = null
@@ -482,7 +485,7 @@ export class SwadeHUD {
       )
    }
 
-   renderCharacterPicker() {
+   renderCharacterPicker(pageChange = 0) {
       const actors = game.actors?.filter(isOwnedPlayerCharacter) ?? []
       if (!actors.length) return this.removeCharacterPicker()
       actors.sort((a, b) => a.name.localeCompare(b.name))
@@ -499,7 +502,11 @@ export class SwadeHUD {
          this.layoutObserver.observe(picker)
       }
       const focusedId = picker.contains(document.activeElement) && document.activeElement.dataset.actorId
-      const cards = actors.map(actor => {
+      const lastPage = Math.ceil(actors.length / PORTRAITS_PER_PAGE) - 1
+      this.characterPickerPage = Math.max(0, Math.min(lastPage, this.characterPickerPage + pageChange))
+      const start = this.characterPickerPage * PORTRAITS_PER_PAGE
+      const strip = node("div", "character-cards")
+      const cards = actors.slice(start, start + PORTRAITS_PER_PAGE).map(actor => {
          const button = node("button", "character-card")
          button.type = "button"
          button.dataset.action = "open-character-hud"
@@ -510,8 +517,18 @@ export class SwadeHUD {
          button.append(image, node("span", "character-name", actor.name))
          return button
       })
-      picker.replaceChildren(...cards)
-      if (focusedId) cards.find(card => card.dataset.actorId === focusedId)?.focus({preventScroll: true})
+      strip.append(...cards)
+      picker.replaceChildren(strip)
+      if (lastPage > 0) {
+         const navigation = node("div", "character-picker-navigation")
+         if (this.characterPickerPage > 0)
+            link(navigation, "previous-character-page", "fa-chevron-left", "", sbsI18n("swade-hud.UI.PreviousCharacters"))
+         if (this.characterPickerPage < lastPage)
+            link(navigation, "next-character-page", "fa-chevron-right", "", sbsI18n("swade-hud.UI.NextCharacters"))
+         picker.append(navigation)
+      }
+      const focusTarget = pageChange ? cards[0] : cards.find(card => card.dataset.actorId === focusedId)
+      focusTarget?.focus({preventScroll: true})
       this.reservePlayersSpace()
    }
 
@@ -519,6 +536,7 @@ export class SwadeHUD {
       if (!this.characterPicker) return
       this.characterPicker.remove()
       this.characterPicker = null
+      this.pickerHotbar = null
       this.layoutObserver?.disconnect()
       this.layoutObserver = null
       this.layoutHost?.style.removeProperty("--swade-hud-players-space")
@@ -530,7 +548,24 @@ export class SwadeHUD {
       const dock = this.element ?? this.characterPicker
       if (!dock?.isConnected) return
       if (!host) return
-      const space = Math.ceil(dock.offsetHeight + 8) + "px"
+      let lift = 0
+      if (dock === this.characterPicker) {
+         const hotbar = document.getElementById("hotbar")
+         if (hotbar !== this.pickerHotbar) {
+            if (this.pickerHotbar) this.layoutObserver?.unobserve(this.pickerHotbar)
+            if (hotbar) this.layoutObserver?.observe(hotbar)
+            this.pickerHotbar = hotbar
+         }
+         const picker = dock.getBoundingClientRect()
+         const bar = hotbar?.getBoundingClientRect()
+         const bottom = window.innerHeight - 5
+         if (bar?.width && bar.height && bar.left < picker.right + 5 &&
+             bar.right > picker.left && bar.top < bottom + 5 && bar.bottom > bottom - picker.height) {
+            lift = Math.ceil(bottom - bar.top + 5)
+         }
+         dock.style.setProperty("--swade-hud-picker-lift", lift + "px")
+      }
+      const space = Math.ceil(dock.offsetHeight + lift + 8) + "px"
       if (host.style.getPropertyValue("--swade-hud-players-space") !== space)
          host.style.setProperty("--swade-hud-players-space", space)
       this.layoutHost = host
@@ -1110,9 +1145,21 @@ export class SwadeHUD {
       sidebar.style.setProperty("--nb-columns", "1")
       const style = getComputedStyle(sidebar)
       const em = parseFloat(style.fontSize)
-      const columnWidth =
+      let columnWidth =
          parseFloat(style.getPropertyValue("--max-column-width")) * em
       list.style.width = columnWidth + "px"
+      if (this.activeSidebar === "actions") {
+         const attachmentRows = list.querySelectorAll('.weapon-primary:has([data-action="manage-attachments"])')
+         let requiredWidth = columnWidth
+         for (const row of attachmentRows) {
+            requiredWidth = Math.max(requiredWidth, row.offsetWidth + 2)
+         }
+         if (requiredWidth > columnWidth) {
+            const availableWidth = Math.max(columnWidth, innerWidth / scale - 28)
+            columnWidth = Math.min(availableWidth, requiredWidth)
+            list.style.width = columnWidth + "px"
+         }
+      }
       const maxColumns = Math.max(
          1,
          Math.min(5, Math.floor((innerWidth / scale - 28) / columnWidth)),
@@ -2406,6 +2453,8 @@ export class SwadeHUD {
       const action = data.action
       if (action === "open-character-hud") return this.openCharacter(data.actorId, event.detail === 0)
       if (action === "show-character-picker") return this.showCharacterPicker(event.detail === 0)
+      if (action === "previous-character-page" || action === "next-character-page")
+         return this.renderCharacterPicker(action === "next-character-page" ? 1 : -1)
       if (!this.actor) return
       const item = this.actor.items.get(
          data.itemId ?? target.closest("[data-item-id]")?.dataset.itemId,
@@ -2627,7 +2676,7 @@ export class SwadeHUD {
             return fromUuidSync(data.macroUuid)?.execute({
                actor: this.actor,
                token: this.token,
-            })
+            }, {promptApproval: true})
          case "edit-macro":
             return fromUuidSync(data.macroUuid)?.sheet.render({ force: true })
          case "remove-macro":
@@ -2757,7 +2806,7 @@ export class SwadeHUD {
          return rollAttribute(this.actor, shortcut.key)
       const doc = fromUuidSync(shortcut.uuid)
       if (doc?.documentName === "Macro")
-         return doc.execute({ actor: this.actor, token: this.token })
+         return doc.execute({ actor: this.actor, token: this.token }, {promptApproval: true})
       if (!doc || doc.parent?.uuid !== this.actor.uuid) return
       const usable = doc.type === "consumable"
       if (

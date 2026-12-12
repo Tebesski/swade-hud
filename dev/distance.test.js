@@ -11,7 +11,22 @@ describe("token distance",()=>{
   });
   it("uses the scene grid's center-to-center distance and units",()=>assert.deepEqual(tokenDistance(source,target,canvas),{start:source.center,end:target.center,distance:30,units:"ft."}));
   it("never draws from unowned tokens or to self",()=>{source.actor.isOwner=false;assert.equal(tokenDistance(source,target,canvas),null);source.actor.isOwner=true;assert.equal(tokenDistance(source,source,canvas),null);});
-  it("does not disclose invisible or hidden targets",()=>{target.document.hidden=true;assert.equal(tokenDistance(source,target,canvas),null);game.user.isGM=true;assert.ok(tokenDistance(source,target,canvas));target.isVisible=false;assert.equal(tokenDistance(source,target,canvas),null);});
+  it("does not disclose invisible or hidden targets", () => {
+    target.document.hidden = true;
+    assert.equal(tokenDistance(source, target, canvas), null);
+    game.user.isGM = true;
+    assert.ok(tokenDistance(source, target, canvas));
+    target.visible = false;
+    assert.equal(tokenDistance(source, target, canvas), null);
+  });
+  it("uses rendered visibility without running token perception for the distance overlay", () => {
+    for (const token of [source, target]) Object.defineProperty(token, "isVisible", {
+      get() { assert.fail("The distance overlay should not trigger a new vision test"); }
+    });
+    assert.ok(tokenDistance(source, target, canvas));
+    target.renderable = false;
+    assert.equal(tokenDistance(source, target, canvas), null);
+  });
   it("handles torn-down canvases and invalid grid results",()=>{canvas.ready=false;assert.equal(tokenDistance(source,target,canvas),null);canvas.ready=true;canvas.grid.measurePath=()=>({distance:NaN});assert.equal(tokenDistance(source,target,canvas),null);});
 });
 describe("distance geometry and hover lifecycle", () => {

@@ -454,6 +454,20 @@ document.querySelector("#checks").onclick = async (event) => {
     const pointerDown = element => element.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}));
     const layer = element => Number(getComputedStyle(element).zIndex);
     const sidebarButton = () => hud.element.querySelector('[data-sidebar="actions"]');
+    const originalCombat = game.modules.get("swade-better-combat");
+    game.modules.set("swade-better-combat", {api: {canManageAmmo: () => true, canManageAttachments: () => true}});
+    sidebarButton().click();
+    hud.sidebar.style.setProperty("--max-column-width", "8em");
+    hud.positionSidebar();
+    const attachment = hud.sidebar.querySelector('.weapon-primary [data-action="manage-attachments"]');
+    const weaponRow = attachment.closest(".item.attack");
+    const attackButton = weaponRow.querySelector('[data-item-action="formula"]');
+    assert("Attachment control stays on the attack row and fits inside its column",
+      Math.abs(attachment.getBoundingClientRect().top - attackButton.getBoundingClientRect().top) < 3
+      && attachment.getBoundingClientRect().right <= weaponRow.getBoundingClientRect().right + 1);
+    sidebarButton().click();
+    if (originalCombat) game.modules.set("swade-better-combat", originalCombat);
+    else game.modules.delete("swade-better-combat");
     sidebarButton().click();
     await tick();
     assert("Opening a HUD panel raises it above the active dialog", layer(hud.sidebar) > layer(dialog.element));
@@ -1570,6 +1584,11 @@ document.querySelector("#checks").onclick = async (event) => {
     game.actors=Object.assign(actorList,{get:id=>actorList.find(entry=>entry.id===id)});
     canvas.tokens.controlled=[];
     hud.forgetToken();
+    const hotbarStyle=hotbar.style.cssText;
+    const middle=document.querySelector("#ui-middle");
+    const middleTransform=middle.style.transform;
+    middle.style.transform="none";
+    hotbar.style.cssText="position:fixed;left:50%;bottom:5px;margin:0";
     hud.render();
     const picker=()=>document.querySelector("#swade-hud-character-picker");
     const portrait=id=>picker().querySelector(`[data-actor-id="${id}"]`);
@@ -1578,9 +1597,61 @@ document.querySelector("#checks").onclick = async (event) => {
       .map(button=>button.dataset.actorId).join()===actor.id+",off-scene" && !hud.element);
     assert("Picker is docked at the bottom left with the native hotbar in place", hotbar.parentElement.id==="ui-bottom"
       && Math.abs(picker().getBoundingClientRect().bottom - (innerHeight - 5)) < 1);
+    hotbar.style.left="10px";
+    hud.reservePlayersSpace();
+    assert("Picker clears the macro hotbar when it overlaps horizontally",
+      picker().getBoundingClientRect().bottom <= hotbar.getBoundingClientRect().top - 5);
+    hotbar.style.left="50%";
+    hud.reservePlayersSpace();
+    assert("Picker returns to the bottom when the hotbar moves away",
+      Math.abs(picker().getBoundingClientRect().bottom - (innerHeight - 5)) < 1);
+    hotbar.style.cssText=hotbarStyle;
+    middle.style.transform=middleTransform;
     assert("Portraits have visible names and character artwork without hover tooltips",
       portrait(actor.id).textContent===actor.name && !portrait(actor.id).hasAttribute("data-tooltip-text")
       && portrait(actor.id).querySelector("img").getAttribute("src")===actor.img);
+    const sidebar=document.createElement("div");
+    sidebar.id="sidebar";sidebar.className="expanded";
+    document.querySelector("#ui-right").append(sidebar);
+    const interfaceTheme=document.createElement("style");
+    interfaceTheme.textContent="#interface > div { width: 50px; } body.game button { width: 44px; }";
+    document.head.append(interfaceTheme);
+    const assertPortraitWidths=count=>{
+      const strip=picker();
+      const cards=[...strip.querySelectorAll(".character-card")];
+      assert(`Picker shows ${count} full portraits with an expanded sidebar`, cards.length===count
+        && cards.every(card=>card.getBoundingClientRect().width>=7*parseFloat(getComputedStyle(card).fontSize))
+        && strip.scrollWidth===strip.clientWidth);
+    };
+    assertPortraitWidths(2);
+    const nextPortraitPage=()=>picker().querySelector('[data-action="next-character-page"]');
+    const previousPortraitPage=()=>picker().querySelector('[data-action="previous-character-page"]');
+    assert("Picker omits paging arrows when all portraits fit", !nextPortraitPage() && !previousPortraitPage());
+    actorList.push(
+      {...offScene,id:"first-extra",name:"Aaron"},
+      {...offScene,id:"second-extra",name:"Abby"},
+    );
+    hud.render();
+    assertPortraitWidths(3);
+    assert("Overflow shows a next arrow to the right of the portraits", nextPortraitPage()
+      && nextPortraitPage().getBoundingClientRect().left >= picker().querySelector(".character-cards").getBoundingClientRect().right
+      && !previousPortraitPage());
+    nextPortraitPage().click();
+    assert("Next page shows the remaining character and moves keyboard focus to it", !!previousPortraitPage()
+      && !nextPortraitPage() && picker().querySelectorAll(".character-card").length===1
+      && document.activeElement===portrait(offScene.id));
+    portrait(offScene.id).click();
+    back().click();
+    assert("Returning to the picker restores the selected portrait page and focus",
+      document.activeElement===portrait(offScene.id));
+    previousPortraitPage().click();
+    assertPortraitWidths(3);
+    actorList.splice(-2);
+    actorList.splice(0,1);hud.render();
+    assertPortraitWidths(1);
+    actorList.unshift(offScene);hud.render();
+    sidebar.remove();
+    interfaceTheme.remove();
     portrait(offScene.id).click();
     assert("Off-scene portrait opens its persistent HUD without a token", !picker() && hud.actor===offScene
       && !hud.token && document.activeElement===back());

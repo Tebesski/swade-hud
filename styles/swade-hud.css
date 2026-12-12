@@ -2411,22 +2411,45 @@ aside.swade-hud-effect-info .description .addendum p {
   overflow-y: auto;
 }
 
-#swade-hud-character-picker {
+#swade-hud-character-picker.swade-hud-element {
   position: fixed;
   z-index: var(--z-index-app, 30);
-  inset: auto auto 5px 5px;
+  inset: auto auto calc(5px + var(--swade-hud-picker-lift, 0px)) 5px;
   display: flex;
   gap: 4px;
+  width: max-content;
   max-width: calc(100vw - 14px);
   padding: 3px;
-  overflow-x: auto;
-  scrollbar-width: thin;
   pointer-events: auto;
   color: var(--text-light);
 }
-#swade-hud-character-picker .character-card {
+#swade-hud-character-picker.swade-hud-element .character-cards {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+#swade-hud-character-picker.swade-hud-element .character-picker-navigation {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+#swade-hud-character-picker.swade-hud-element .character-picker-navigation > a {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid #211d18;
+  border-radius: 4px;
+  background: #292624;
+}
+#swade-hud-character-picker.swade-hud-element .character-card {
   position: relative;
-  flex: 0 0 7.15em;
+  flex: 0 0 auto;
+  width: 7.15em;
   height: clamp(5rem, 21vh, 8.4rem);
   padding: 0;
   overflow: hidden;
@@ -2436,7 +2459,7 @@ aside.swade-hud-effect-info .description .addendum p {
   color: inherit;
   cursor: pointer;
 }
-#swade-hud-character-picker .character-image {
+#swade-hud-character-picker.swade-hud-element .character-image {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -2445,7 +2468,7 @@ aside.swade-hud-effect-info .description .addendum p {
   object-position: center 25%;
   filter: brightness(0.74);
 }
-#swade-hud-character-picker .character-name {
+#swade-hud-character-picker.swade-hud-element .character-name {
   position: absolute;
   inset: auto 0 0;
   padding: 0.5em 0.25em 0.25em;
@@ -2454,12 +2477,12 @@ aside.swade-hud-effect-info .description .addendum p {
   overflow-wrap: anywhere;
   text-shadow: 0 1px 2px #000;
 }
-#swade-hud-character-picker .character-card:is(:hover, :focus-visible) {
+#swade-hud-character-picker.swade-hud-element .character-card:is(:hover, :focus-visible) {
   border-color: #dab87a;
   outline: 1px solid #dab87a;
   box-shadow: 0 0 9px rgba(214, 173, 103, 0.368627451);
 }
-#swade-hud-character-picker .character-card:is(:hover, :focus-visible) .character-image {
+#swade-hud-character-picker.swade-hud-element .character-card:is(:hover, :focus-visible) .character-image {
   filter: none;
 }
 
@@ -2690,6 +2713,9 @@ aside.swade-hud-effect-info .description .addendum p {
   --max-column-width: 12em;
   --action-image-height: 1.6em;
 }
+#swade-hud-sidebar[data-type=actions] .item.attack {
+  max-width: none;
+}
 #swade-hud-sidebar[data-type=actions] .item.attack .weapon-heading {
   padding: 0.1em 0.2em;
 }
@@ -2719,6 +2745,13 @@ aside.swade-hud-effect-info .description .addendum p {
 }
 #swade-hud-sidebar[data-type=actions] .item.attack .weapon-primary .variants {
   margin-top: 0;
+}
+#swade-hud-sidebar[data-type=actions] .item.attack .weapon-primary:has([data-action=manage-attachments]) {
+  width: max-content;
+  grid-template-columns: var(--category-width) max-content;
+}
+#swade-hud-sidebar[data-type=actions] .item.attack .weapon-primary:has([data-action=manage-attachments]) .variants {
+  flex-wrap: nowrap;
 }
 #swade-hud-sidebar[data-type=actions] .weapon-supply-control {
   justify-content: center;

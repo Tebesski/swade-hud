@@ -498,6 +498,8 @@
       "GrappleIncomplete": "Couldn't create both grapple effects.",
       "OwnedCharacters": "Owned player characters",
       "BackToCharacters": "Back to owned player characters",
+      "PreviousCharacters": "Previous characters",
+      "NextCharacters": "Next characters",
       "DispositionNeedsToken": "Select a scene token to change its disposition"
     }
   }

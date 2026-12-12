@@ -115,22 +115,48 @@
   #scene-controls { overflow-y: auto; }
 }
 
-#swade-hud-character-picker {
+#swade-hud-character-picker.swade-hud-element {
   position: fixed;
   z-index: var(--z-index-app, 30);
-  inset: auto auto 5px 5px;
+  inset: auto auto calc(5px + var(--swade-hud-picker-lift, 0px)) 5px;
   display: flex;
   gap: 4px;
+  width: max-content;
   max-width: calc(100vw - 14px);
   padding: 3px;
-  overflow-x: auto;
-  scrollbar-width: thin;
   pointer-events: auto;
   color: var(--text-light);
 
+  .character-cards {
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .character-picker-navigation {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+
+    > a {
+      display: grid;
+      place-items: center;
+      width: 1.75rem;
+      height: 1.75rem;
+      border: 1px solid #211d18;
+      border-radius: 4px;
+      background: #292624;
+    }
+  }
+
   .character-card {
     position: relative;
-    flex: 0 0 7.15em;
+    flex: 0 0 auto;
+    width: 7.15em;
     height: clamp(5rem, 21vh, 8.4rem);
     padding: 0;
     overflow: hidden;
@@ -277,6 +303,7 @@
     --min-width: 10em;
     --max-column-width: 12em;
     --action-image-height: 1.6em;
+    .item.attack { max-width: none; }
     .item.attack .weapon-heading {
       padding: 0.1em 0.2em;
       > a[data-action="item-description"]:not(.image) { flex: 1 1 auto; }
@@ -301,6 +328,11 @@
       > .category { margin-top: 1px; }
     }
     .item.attack .weapon-primary .variants { margin-top: 0; }
+    .item.attack .weapon-primary:has([data-action="manage-attachments"]) {
+      width: max-content;
+      grid-template-columns: var(--category-width) max-content;
+      .variants { flex-wrap: nowrap; }
+    }
     .weapon-supply-control {
       justify-content: center;
       min-width: 1.5em;

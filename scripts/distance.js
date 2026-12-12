@@ -28,10 +28,12 @@ export function tokensAdjacent(source, target, grid = {}) {
   });
 }
 function canMeasure(source, target, canvas) {
+  // Foundry keeps the rendered visibility on the placeable. Token.isVisible
+  // runs vision and detection tests and can reset the token's detection filter.
   return !!(source?.actor?.isOwner && target && source !== target && canvas?.ready
     && !source.destroyed && !target.destroyed
-    && source.visible !== false && source.isVisible !== false
-    && target.visible !== false && target.isVisible !== false
+    && source.visible !== false && source.renderable !== false
+    && target.visible !== false && target.renderable !== false
     && (!target.document?.hidden || game.user.isGM));
 }
 export function tokenDistance(source, target, canvas) {
