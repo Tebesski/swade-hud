@@ -449,6 +449,7 @@ export class EffectPanels {
     const changes = effect.system?.changes ?? effect.changes ?? [];
     const aura = Array.from(changes).some((change) => change.key?.startsWith("system.auras."));
     const image = node("div", "icon" + (aura ? " aura" : ""));
+    const betterEffects = game.modules.get("swade-better-effects")?.api;
     image.style.backgroundImage = "url(" + JSON.stringify(effect.img || "icons/svg/aura.svg") + ")";
     const duration = effectDuration(effect);
     if (location === "sidebar" && Number.isFinite(effect.duration?.value)) this.durations.set(effect, duration.label);
@@ -459,6 +460,7 @@ export class EffectPanels {
       wrapper.append(value);
       image.append(wrapper);
     }
+    betterEffects?.decorateEffectIcon?.(image, effect);
     entry.append(image);
     entry.addEventListener("pointerenter", () => {
       clearTimeout(this.closeTimer);
@@ -468,11 +470,13 @@ export class EffectPanels {
     entry.addEventListener("focus", () => this.showTooltip(actor, effect, entry, location).catch(this.report));
     entry.addEventListener("blur", () => this.scheduleHide());
     entry.addEventListener("click", (event) => {
+      if (betterEffects?.onEffectIconClick?.(effect, event)) return;
       event.preventDefault();
       event.stopPropagation();
       if (actor.isOwner) Promise.resolve(effect.sheet.render({ force: true })).catch(this.report);
     });
     entry.addEventListener("contextmenu", (event) => {
+      if (betterEffects?.onEffectIconClick?.(effect, event)) { this.hideTooltip(); return; }
       event.preventDefault();
       event.stopPropagation();
       if (actor.isOwner) {

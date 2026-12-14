@@ -2219,11 +2219,21 @@ export class SwadeHUD {
       details.append(node("span", "effect-name", name))
       if (detail) details.append(node("span", "effect-detail", detail))
       control.append(image, details)
+      const betterEffects = game.modules.get("swade-better-effects")?.api
+      const effect = this.effectForRow(row)
+      if (effect) {
+         betterEffects?.decorateEffectIcon?.(image, effect)
+         control.addEventListener("click", event => betterEffects?.onEffectIconClick?.(effect, event), true)
+      }
       this.effectPanels.bindListTooltip(this.actor, row, () => this.sidebar)
       row.addEventListener(
          "contextmenu",
          (event) => {
             this.effectPanels.hideListTooltip()
+            if (effect && betterEffects?.onEffectIconClick?.(effect, event)) {
+               this.closeSidebarContextMenu()
+               return
+            }
             if (!event.shiftKey) return
             event.preventDefault()
             event.stopPropagation()
@@ -2268,10 +2278,11 @@ export class SwadeHUD {
                label: sbsI18n("swade-hud.UI.Delete_e2d0a54968"),
                icon: "fa-solid fa-trash",
                visible: (row) => this.owned && Boolean(this.effectForRow(row)),
-               onClick: (_event, row) =>
-                  this.onEffectContextAction(row, "delete").catch((error) =>
-                     this.report(error),
-                  ),
+               onClick: (event, row) => {
+                  const effects = game.modules.get("swade-better-effects")?.api
+                  if (effects?.removeLinkedDocument?.(this.effectForRow(row), event)) return
+                  return this.onEffectContextAction(row, "delete").catch(error => this.report(error))
+               },
             },
          ],
          { jQuery: false, fixed: true, classes: ["swade-hud-effect-context"] },
@@ -2284,10 +2295,10 @@ export class SwadeHUD {
             ? this.actor.items.get(row.dataset.itemId)
             : undefined
       const visible = (row) => Boolean(itemForRow(row))
-      const select = (action) => async (_event, row) => {
+      const select = (action) => async (event, row) => {
          try {
             const item = itemForRow(row)
-            if (item) await action(item)
+            if (item) await action(item, event)
          } catch (error) {
             this.report(error)
          }
@@ -2306,7 +2317,10 @@ export class SwadeHUD {
                label: sbsI18n("swade-hud.UI.Delete_e2d0a54968"),
                icon: "fa-solid fa-trash",
                visible,
-               onClick: select((item) => item.deleteDialog()),
+               onClick: select((item, event) => {
+                  const effects = game.modules.get("swade-better-effects")?.api
+                  if (!effects?.removeLinkedDocument?.(item, event)) return item.deleteDialog()
+               }),
             },
          ],
          { jQuery: false, fixed: true, classes: ["swade-hud-item-context"] },
@@ -2644,6 +2658,7 @@ export class SwadeHUD {
          case "consume":
             return item?.consume()
          case "delete-item":
+            if (game.modules.get("swade-better-effects")?.api?.removeLinkedDocument?.(item, event)) return
             return item?.deleteDialog()
          case "reaction":
             await toggleReactionEffect(this.actor)
