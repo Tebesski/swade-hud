@@ -7,6 +7,8 @@ import { registerSettings } from "../scripts/settings.js";
 import { decorateToolsChatMessage } from "../scripts/tools-chat.js";
 import { decoratePowerCastMessage, renderPowerCastCard, trackPowerCastDialog } from "../scripts/power-chat.js";
 import { patchTargetedDamageDialog, TARGETED_DAMAGE_SOAK_SETTING } from "../scripts/targeted-damage.js";
+import { shortcutChargeRow } from "../scripts/weapon-actions.js";
+import { renderItemActions } from "../scripts/item-actions.js";
 import { ContextMenu } from "/dev/native-context-menu.js";
 class FixtureContextMenu extends ContextMenu {
   async _animate() {} // Keep the native menu behavior, without test delays.
@@ -89,7 +91,10 @@ registerSettings();
 const toolsPreference=document.querySelector("#disable-tools-dialogs");
 toolsPreference.checked=game.settings.get(MODULE_ID,SWADE_TOOLS_SETTING);
 toolsPreference.onchange=()=>game.settings.set(MODULE_ID,SWADE_TOOLS_SETTING,toolsPreference.checked);
-globalThis.ui = { hotbar: { locked: false }, notifications: { error: (message) => { record("error", message); document.querySelector("#result").textContent = message; } } };
+globalThis.ui = { hotbar: { locked: false }, notifications: {
+  error: (message) => { record("error", message); document.querySelector("#result").textContent = message; },
+  warn: (message) => record("warn", message),
+} };
 class FixtureApplication {
   static _maxZ = 105;
   constructor(options = {}) { this.options = options; }
@@ -392,6 +397,8 @@ const controlsBeforeHud = controlBounds().join();
 const playersBottomBeforeHud = document.querySelector("#players-active").getBoundingClientRect().bottom;
 document.querySelector("#players-expand").onclick=()=>document.querySelector("#players").classList.toggle("expanded");
 const hud = new SwadeHUD();
+for (const type of ["dragover", "drop"])
+  document.addEventListener(type, event => hud.guardNativeHotbarDrop(event), true);
 ContextMenu.activateListeners(document);
 window.addEventListener("resize", () => hud.positionSidebar());
 globalThis.preview = { hud, actor, token, calls };
@@ -455,13 +462,25 @@ document.querySelector("#checks").onclick = async (event) => {
     const layer = element => Number(getComputedStyle(element).zIndex);
     const sidebarButton = () => hud.element.querySelector('[data-sidebar="actions"]');
     const originalCombat = game.modules.get("swade-better-combat");
+    const poweredItem = actor.items.get("spear");
+    game.modules.set("swade-better-combat", {api: {
+      loadedChargeInfo: () => ({name:"Battery",status:"Ready",rounds:3,capacity:3}),
+      armedPoweredActions: () => [{id:"powered",name:"Powered action",description:"Detailed rules",cost:1}],
+      openPoweredActionDescription: (item,id) => record("poweredDescription",item.id,id),
+    }});
+    const poweredRow = shortcutChargeRow(poweredItem,false);
+    const poweredAction = poweredRow.querySelector(".swade-hud-powered-action-info");
+    poweredAction.click();
+    assert("Powered actions show their description on click without a hover tooltip",
+      !poweredAction.matches("[data-tooltip-text],[data-tooltip],[title]")
+      && calls.some(call=>call.method==="poweredDescription" && call.args.join()==="spear,powered"));
     game.modules.set("swade-better-combat", {api: {canManageAmmo: () => true, canManageAttachments: () => true}});
     sidebarButton().click();
     hud.sidebar.style.setProperty("--max-column-width", "8em");
     hud.positionSidebar();
     const attachment = hud.sidebar.querySelector('.weapon-primary [data-action="manage-attachments"]');
     const weaponRow = attachment.closest(".item.attack");
-    const attackButton = weaponRow.querySelector('[data-item-action="formula"]');
+    const attackButton = weaponRow.querySelector('.weapon-primary [data-item-action="formula"]');
     assert("Attachment control stays on the attack row and fits inside its column",
       Math.abs(attachment.getBoundingClientRect().top - attackButton.getBoundingClientRect().top) < 3
       && attachment.getBoundingClientRect().right <= weaponRow.getBoundingClientRect().right + 1);
@@ -731,11 +750,18 @@ document.querySelector("#checks").onclick = async (event) => {
     quantity.value = "2"; quantity.dispatchEvent(new Event("change",{bubbles:true}));
     await tick();
     assert("Quantity update reaches item", calls.some((call) => call.method === "itemUpdate"));
+    hud.sidebar.querySelector('[data-item-id="potion"] .name > a').click();
+    await tick();
+    assert("Clicking a usable inventory item name uses the item", calls.at(-1).method==="consume" && calls.at(-1).args[0]==="potion");
+    hud.sidebar.querySelector('[data-item-id="rope"] .name > a').click();
+    await tick();
+    assert("Clicking an inventory item without a use opens its description", hud.description?.element?.textContent.includes("Rope (20 yards)"));
+    hud.closeDescription();
     hud.element.querySelector('[data-sidebar="spells"]').click();
     await tick();
-    hud.sidebar.querySelector('[data-action="item-action"][data-item-action=formula]').click();
+    hud.sidebar.querySelector('[data-item-id="power0"] .name > a').click();
     await tick();
-    assert("Native power action", calls.some((call) => call.method === "itemAction" && call.args[2] === "formula"));
+    assert("Clicking a power name casts that power", calls.at(-1).method==="itemAction" && calls.at(-1).args[0]==="power0" && calls.at(-1).args[2]==="formula");
     assert("Power costs are static numbers", !hud.sidebar.querySelector(".pp-adjust")
       && hud.sidebar.querySelector(".pp-cost").textContent==="2 PP");
     assert("Power range uses a ruler", Boolean(hud.sidebar.querySelector('[data-item-id=power0] .power-range .fa-ruler')));
@@ -799,6 +825,53 @@ document.querySelector("#checks").onclick = async (event) => {
     hud.sidebar.querySelector('[data-item-action=reload]').click();
     await tick();
     assert("Native weapon reloading", calls.some((call) => call.method === "itemAction" && call.args[2] === "reload"));
+    hud.sidebar.querySelector('[data-item-id="spear"] .weapon-heading > a:not(.image)').click();
+    await tick();
+    assert("Clicking a weapon name makes its normal attack",
+      calls.at(-1).method==="itemAction" && calls.at(-1).args[0]==="spear" && calls.at(-1).args[2]==="formula");
+    const modeWeapon=actor.items.get("pistol");
+    modeWeapon.system.actions.additional.double.dice=2;
+    modeWeapon.system.templates={small:true};
+    hud.render();
+    hud.sidebar.querySelector('[data-item-id="pistol"] .weapon-heading > a:not(.image)').click();
+    await tick();
+    assert("Clicking a weapon name opens its attack-mode chooser when needed",
+      hud.description?.element?.querySelector('[data-popup-action="double"]'));
+    hud.closeDescription();
+    const hideKeys=["hidePowerActions","hideWeaponActions","hideItemActions","hidePowerDamage",
+      "hideWeaponDamage","hidePowerTemplates","hideWeaponTemplates"];
+    const roleBeforeVisibility=game.user.isGM;
+    for (const key of hideKeys) clientSettings.set(key,true);
+    game.user.isGM=false;
+    hud.render();
+    const hiddenWeapon=hud.sidebar.querySelector('[data-item-id="pistol"] .weapon-heading').parentElement;
+    assert("The player Weapons & Actions panel keeps Attack and hides alternate actions, damage and templates",
+      hiddenWeapon.querySelector('.weapon-primary [data-item-action="formula"]')
+      && !hiddenWeapon.querySelector('[data-choose-rof],[data-item-action="damage"],[data-preset]'));
+    const itemControls=document.createElement("div");
+    hud.inventoryItem(itemControls,actor.items.get("potion"));
+    assert("A player inventory item with hidden actions falls back to the description",
+      itemControls.querySelector('.name [data-action="item-description"]')
+      && !itemControls.querySelector('[data-action="consume"]'));
+    const powerControls=document.createElement("div");
+    hud.powerSidebar(powerControls);
+    assert("The player Powers panel keeps Cast and hides power actions, damage and templates",
+      powerControls.querySelector(".cast") && !powerControls.querySelector('[data-item-action="apply"],[data-item-action="damage"],[data-item-action="enhanced"],[data-preset]'));
+    const power=actor.items.get("burst");
+    for (const doc of [modeWeapon,power]) {
+      const popup=renderItemActions(actor,doc,()=>{},{compact:true});
+      assert("Player shortcut hides damage and templates for "+doc.name, popup.querySelector('[data-popup-action="formula"]')
+        && !popup.querySelector('[data-popup-action="double"],[data-popup-action="damage"],[data-preset]'));
+    }
+    game.user.isGM=true;
+    const gmPopup=renderItemActions(actor,modeWeapon,()=>{},{compact:true});
+    assert("GM weapon controls are exempt from all player visibility settings",
+      ["double","damage","template"].every(action=>gmPopup.querySelector('[data-popup-action="'+action+'"]')));
+    game.user.isGM=roleBeforeVisibility;
+    for (const key of hideKeys) clientSettings.delete(key);
+    delete modeWeapon.system.actions.additional.double.dice;
+    delete modeWeapon.system.templates;
+    hud.render();
     hud.element.querySelector('[data-sidebar=extras]').click();
     await tick();
     const statusNames = [...hud.sidebar.querySelectorAll(".status-list [data-action=status]")].map((el)=>el.textContent);
@@ -1425,7 +1498,11 @@ document.querySelector("#checks").onclick = async (event) => {
     assert("Scale decreases through zero", actor.system.stats.size===0 && token.document.width===1);
 
     let dragImage, dragData;
-    const dragTransfer={setData:(_type,value)=>{dragData=JSON.parse(value);},setDragImage:(element,x,y)=>{dragImage={element,x,y};}};
+    const dragPayload = new DataTransfer();
+    const dragTransfer={setData:(type,value)=>{
+      dragPayload.setData(type,value);
+      if (type==="text/plain") dragData=JSON.parse(value);
+    },setDragImage:(element,x,y)=>{dragImage={element,x,y};}};
     const dragSource=shortcutFor("spear");
     hud.onDragStart({target:dragSource,dataTransfer:dragTransfer});
     assert("Shortcut drag preview contains only a 48px icon", dragImage?.element.className==="swade-hud-drag-image"
@@ -1433,13 +1510,85 @@ document.querySelector("#checks").onclick = async (event) => {
       && dragImage.element.offsetWidth===48 && dragImage.element.offsetHeight===48 && dragImage.x===24 && dragImage.y===24);
     assert("Icon drag keeps the shortcut data and original slot", dragData.uuid===actor.items.get("spear").uuid
       && dragData.swadeHudSlot===Number(dragSource.dataset.slot));
+    const shortcutTransfer=new DataTransfer();
+    shortcutTransfer.setData("text/plain",JSON.stringify(dragData));
+    const dragEvent=(element,type,details={})=>element.dispatchEvent(
+      new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:shortcutTransfer,...details}));
+    const grid=hud.element.querySelector('[data-panel="shortcuts"]');
+    const trash=grid.querySelector('[data-panel="shortcut-bin"]');
+    const emptySlot=grid.querySelector(".shortcut.empty");
+    assert("Empty shortcut cells have a visible border", parseFloat(getComputedStyle(emptySlot).borderTopColor.split(",").at(-1))>.5);
+    assert("The trash GIF sits beside the grid and matches its height",
+      trash.querySelector("img").src.endsWith("/assets/trash.gif")
+      && Math.abs(trash.getBoundingClientRect().height-grid.getBoundingClientRect().height)<1
+      && trash.getBoundingClientRect().left>=grid.getBoundingClientRect().right
+      && getComputedStyle(trash).borderTopWidth==="0px" && getComputedStyle(trash).backgroundColor==="rgba(0, 0, 0, 0)");
+    const trashBounds=trash.getBoundingClientRect();
+    assert("The trash is a reachable drop target outside the grid",
+      document.elementFromPoint(trashBounds.left+trashBounds.width/2,trashBounds.top+trashBounds.height/2)===trash);
+    assert("The trash has an overshooting entrance and a soft shadow",
+      getComputedStyle(trash.querySelector("img")).transitionTimingFunction.includes("1.21")
+      && getComputedStyle(trash,"::before").backgroundImage.startsWith("radial-gradient("));
+    assert("The browser can accept a shortcut as soon as the drag enters a slot",
+      !dragEvent(emptySlot,"dragenter") && dragTransfer.effectAllowed==="copyMove"
+      && emptySlot.classList.contains("drop-target"));
+    assert("The slot continues to accept the drag while hovering", !dragEvent(emptySlot,"dragover"));
+    const leftSlot=grid.querySelector('[data-slot="0"]');
+    const rightSlot=grid.querySelector('[data-slot="2"]');
+    const leftBounds=leftSlot.getBoundingClientRect();
+    const rightBounds=rightSlot.getBoundingClientRect();
+    const gutterY=Math.round((leftBounds.top+leftBounds.bottom)/2);
+    assert("Crossing a shortcut gutter keeps the drag accepted on the nearest slot",
+      !dragEvent(grid,"dragenter",{clientX:Math.ceil(leftBounds.right),clientY:gutterY})
+      && leftSlot.classList.contains("drop-target")
+      && !dragEvent(grid,"dragover",{clientX:Math.floor(rightBounds.left),clientY:gutterY})
+      && rightSlot.classList.contains("drop-target"));
+    dragEvent(emptySlot,"dragover");
+    dragEvent(emptySlot,"dragleave");
+    assert("Leaving a shortcut slot clears its highlight", !emptySlot.classList.contains("drop-target"));
+    dragEvent(emptySlot,"dragover");
+    dragEvent(trash,"dragover");
+    assert("Dragging onto the trash target clears the slot highlight and highlights the trash",
+      trash.classList.contains("drop-target") && !emptySlot.classList.contains("drop-target"));
     hud.element.dispatchEvent(new DragEvent("dragend",{bubbles:true}));
     await tick();
+    assert("Cancelling a drag immediately disables the trash hit area and clears the highlight",
+      getComputedStyle(trash).pointerEvents==="none" && !trash.classList.contains("drop-target"));
+    await Promise.all(trash.getAnimations({subtree:true}).map(animation=>animation.finished));
+    assert("The trash hides after the shrink transition", getComputedStyle(trash).visibility==="hidden");
     assert("Drag preview is removed after the browser captures it", !document.querySelector(".swade-hud-drag-image"));
+    const originalShortcut=hud.shortcuts()[dragData.swadeHudSlot];
+    hud.onDragStart({target:dragSource,dataTransfer:dragTransfer});
+    dragEvent(trash,"drop");
+    await hud.profileWrite; await tick();
+    assert("Dropping a shortcut on the trash clears its saved slot", !hud.shortcuts()[dragData.swadeHudSlot]);
+    assert("The trash stays mounted across the drop refresh so it can finish shrinking", trash.isConnected);
+    await hud.setShortcut(dragData.swadeHudSlot,originalShortcut); await tick();
     hud.element.querySelector('[data-sidebar=items]').click(); await tick();
     hud.onDragStart({target:hud.sidebar.querySelector('[data-item-id=rope]'),dataTransfer:dragTransfer});
     assert("Inventory row drag also uses only its icon", dragImage.element.children.length===0
       && dragImage.element.offsetWidth===48 && dragData.uuid===actor.items.get("rope").uuid);
+    const nativeSlot=hotbar.querySelector(".slot");
+    let nativeDrops=0;
+    const countNativeDrop=()=>nativeDrops++;
+    nativeSlot.addEventListener("drop",countNativeDrop);
+    const previousDragRole=game.user.isGM;
+    const dropOnNativeBar=dataTransfer=>nativeSlot.dispatchEvent(new DragEvent("drop",{
+      bubbles:true,cancelable:true,dataTransfer,
+    }));
+    game.user.isGM=false;
+    const warningCount=calls.filter(call=>call.method==="warn").length;
+    assert("A player HUD drag is blocked before reaching the native slot",
+      !dropOnNativeBar(dragPayload) && nativeDrops===0
+      && calls.filter(call=>call.method==="warn").length===warningCount+1);
+    const externalPayload=new DataTransfer();
+    externalPayload.setData("text/plain",JSON.stringify(dragData));
+    assert("The same item dragged from elsewhere reaches the native slot for a player",
+      dropOnNativeBar(externalPayload) && nativeDrops===1);
+    game.user.isGM=true;
+    assert("GM HUD drags still reach the native slot", dropOnNativeBar(dragPayload) && nativeDrops===2);
+    game.user.isGM=previousDragRole;
+    nativeSlot.removeEventListener("drop",countNativeDrop);
     hud.element.dispatchEvent(new DragEvent("dragend",{bubbles:true}));
     await tick(); hud.closeSidebar();
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, it } from "node:test";
-import { isUnskilledAttempt, registerTestQuery, rollCommonSkillAction } from "../scripts/basic-actions.js";
+import { generateBasicActions, isUnskilledAttempt, registerTestQuery, rollCommonSkillAction, skillActions } from "../scripts/basic-actions.js";
 import { chooseSupportResult, registerSupportQuery } from "../scripts/support.js";
 import { bumpsAndBruises, registerBruiseTreatment } from "../scripts/bumps-and-bruises.js";
 
@@ -105,6 +105,41 @@ it("cancels a Test before sending a resistance request", async () => {
   await rollCommonSkillAction(source, skill, "test");
   assert.deepEqual(calls, [["skill", skill.id, ["test"]]]);
   assert.equal(defender.statuses.size, 0);
+});
+
+it("generates and rebinds basic actions for a renamed skill without replacing a customized trait", async () => {
+  const medicine = {id:"medicine", name:"Medicine", type:"skill", system:{}};
+  const template = {name:"Treat Wounds", type:"action", uuid:"Compendium.swade-core-rules.swade-actions.Item.treat",
+    system:{swid:"treat-wounds",actions:{trait:"Healing",additional:{triage:{type:"trait",override:"Healing"}}}}};
+  template.toObject = () => ({name:template.name, type:template.type, system:structuredClone(template.system)});
+  game.packs = new Map([["swade-core-rules.swade-actions", {getDocuments:async()=>[template]}]]);
+  game.modules.set("swade-better-setting", {api:{libraryActions:()=>[template]}});
+  let aliases = "";
+  game.settings = {get:()=>aliases};
+  const actor = {isOwner:true, items:[medicine], createEmbeddedDocuments:async (_type, data)=>{
+    for (const action of data) {
+      action.update = async (update) => {
+        for (const [path,value] of Object.entries(update)) {
+          const parts = path.split(".");
+          const field = parts.pop();
+          parts.reduce((parent,key)=>parent[key],action)[field] = value;
+        }
+      };
+      actor.items.push(action);
+    }
+    return data;
+  }};
+  const [original] = await generateBasicActions(actor);
+  original.system.actions.additional.triage.override = "Notice";
+  aliases = "Healing=Medicine";
+  assert.deepEqual(await generateBasicActions(actor), []);
+  assert.equal(original.system.actions.trait, "Medicine");
+  assert.equal(original.system.actions.additional.triage.override, "Notice");
+  assert.equal(skillActions(actor, medicine)[0].item, original);
+  actor.items.pop();
+  const [fresh] = await generateBasicActions(actor);
+  assert.equal(fresh.system.actions.additional.triage.override, "Medicine");
+  assert.equal(template.system.actions.trait, "Healing");
 });
 
 it("applies Retort to the Test initiator after the defender's raise and uses the original owner's client", async () => {

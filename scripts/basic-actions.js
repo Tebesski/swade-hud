@@ -27,6 +27,16 @@ const generating = new WeakMap();
 const normalized = value => String(value ?? "").normalize("NFKC").toLocaleLowerCase().trim()
   .replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
 
+function basicActionSkillNames() {
+  const value = game.settings?.get?.(MODULE_ID, "basicActionSkillNames") ?? "";
+  const names = new Map();
+  for (const mapping of String(value).split(/[,;\n]/)) {
+    const [original, replacement] = mapping.split("=", 2).map(part => part.trim());
+    if (normalized(original) && replacement) names.set(normalized(original), replacement);
+  }
+  return names;
+}
+
 export function isUnskilledAttempt(skill) {
   return ["unskilled", "unskilled-attempt"].includes(normalized(skill.system.swid))
     || ["unskilled-attempt", normalized(localize("SWADE.Unskilled", sbsI18n("swade-hud.UI.UnskilledAttempt_63ecc95eac")))].includes(normalized(skill.name));
@@ -76,7 +86,7 @@ export function skillActions(actor, skill) {
   for (const item of itemsOf(actor, "action", "ability")) {
     if (item.system.hidden || isChaseAction(item) || isBreakFreeAction(item)) continue;
     const suppression = suppressionActionKey(item);
-    if (suppression && skillMatches(skill, "shooting")) {
+    if (suppression && skillMatches(skill, basicActionSkillNames().get("shooting") ?? "shooting")) {
       matches.push({ item, action: suppression, label: item.name });
       continue;
     }
@@ -139,8 +149,26 @@ async function addBasicActions(actor) {
   ]);
   const skills = itemsOf(actor, "skill").filter(skill => !isUnskilledAttempt(skill));
   const suppressiveFire = combat.find(item => item.flags?.["swade-better-combat"]?.actionKind === "suppressive-fire");
+  const skillNames = basicActionSkillNames();
+  const skillChanges = new Map();
+  const bindSkills = (data) => {
+    const changes = [];
+    const replace = (action, field, key) => {
+      const original = action[field];
+      const replacement = skillNames.get(normalized(original));
+      if (!replacement || replacement === original) return;
+      action[field] = replacement;
+      changes.push({field, key, original, replacement});
+    };
+    replace(data.system.actions, "trait");
+    for (const [key, action] of Object.entries(data.system.actions.additional ?? {})) {
+      if (["trait", "resist"].includes(action?.type)) replace(action, "override", key);
+    }
+    if (changes.length) skillChanges.set(data.flags[MODULE_ID].basicAction, changes);
+    return data;
+  };
   const candidates = core.filter(item => item.type === "action" && CORE_ACTIONS.has(normalized(item.name))
-    && (!suppressiveFire || normalized(item.name) !== "suppressive-fire")).map(item => copyAction(item));
+    && (!suppressiveFire || normalized(item.name) !== "suppressive-fire")).map(item => bindSkills(copyAction(item)));
   for (const item of [...supplement, ...mounts, ...combat].filter(item => item.type === "action")) {
     const kind = item.flags?.[SETTING_MODULE]?.actionKind ?? normalized(item.name);
     if (isBreakFreeAction(item)) continue;
@@ -148,7 +176,7 @@ async function addBasicActions(actor) {
     if (kind === "chase" || kind.startsWith("chase-") || isResistanceOnlyAction(item)) continue;
     if (kind === "each-skill" || PER_SKILL.has(kind)) {
       for (const skill of skills) candidates.push(copyAction(item, { skill, kind: normalized(item.name), suffix: true }));
-    } else candidates.push(copyAction(item, { kind }));
+    } else candidates.push(bindSkills(copyAction(item, { kind })));
   }
   const existing = itemsOf(actor, "action");
   if (suppressiveFire) {
@@ -162,7 +190,23 @@ async function addBasicActions(actor) {
         "system.actions.additional": data.system.actions.additional, "flags.core.sourceId": suppressiveFire.uuid});
     }
   }
-  const keys = new Set(existing.map(item => item.flags?.[MODULE_ID]?.basicAction).filter(Boolean));
+  const keys = new Set();
+  for (const item of existing) {
+    const id = item.flags?.[MODULE_ID]?.basicAction;
+    if (!id) continue;
+    keys.add(id);
+    const changes = skillChanges.get(id);
+    if (!changes || !actor.isOwner) continue;
+    const updates = {};
+    for (const {field, key, original, replacement} of changes) {
+      const actions = item.system.actions;
+      const current = key === undefined ? actions : actions?.additional?.[key];
+      if (normalized(current?.[field]) !== normalized(original) || current[field] === replacement) continue;
+      const path = key === undefined ? field : `additional.${key}.${field}`;
+      updates[`system.actions.${path}`] = replacement;
+    }
+    if (Object.keys(updates).length) await item.update(updates);
+  }
   const names = new Set(existing.map(item => normalized(item.name)));
   const data = candidates.filter(item => {
     const key = item.flags[MODULE_ID].basicAction;

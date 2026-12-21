@@ -96,17 +96,94 @@
       text-wrap: balance;
     }
   }
-  [data-panel="shortcuts"] { grid-auto-columns: var(--shortcut-width); }
-  [data-panel="shortcuts"] .shortcut { height: var(--shortcut-width); pointer-events: all; }
-  [data-panel="shortcuts"] .shortcut .image { background-position: center; }
+  [data-panel="shortcuts"] {
+    position: relative;
+    grid-auto-columns: var(--shortcut-width);
+
+    .shortcut {
+      height: var(--shortcut-width);
+      pointer-events: all;
+      border-color: rgb(241 234 220 / 62%);
+      box-shadow: 0 0 0 1px rgb(0 0 0 / 75%);
+
+      &.empty {
+        border-style: solid;
+        background: rgb(19 17 15 / 58%);
+      }
+      .image { background-position: center; }
+
+      &.drop-target {
+        border: 2px solid #83f1e4;
+        box-shadow: 0 0 0 1px #132a29, 0 0 8px rgb(107 238 224 / 85%);
+
+        &.empty { background: rgb(38 130 127 / 72%); }
+        .overlay { background: rgb(90 246 228 / 30%); }
+      }
+    }
+
+    [data-panel="shortcut-bin"] {
+      display: grid;
+      visibility: hidden;
+      pointer-events: none;
+      position: absolute;
+      inset: 0 auto auto calc(100% + var(--panel-gap));
+      height: 100%;
+      aspect-ratio: 1;
+      place-items: center;
+      padding: 0;
+      background: none;
+      border: 0;
+      transition: visibility 0s linear 180ms;
+
+      &::before,
+      img {
+        grid-area: 1 / 1;
+        pointer-events: none;
+        scale: 0.05;
+        transition: scale 180ms ease-in, transform 160ms ease-out;
+      }
+
+      &::before {
+        content: "";
+        width: 100%;
+        height: 100%;
+        background: radial-gradient(ellipse, rgb(0 0 0 / 85%) 15%, rgb(0 0 0 / 65%) 45%, transparent 72%);
+      }
+
+      img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        // Key out the GIF's white matte and keep the icon legible over the canvas.
+        filter: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='matte' color-interpolation-filters='sRGB'%3E%3CfeColorMatrix values='0 -1 0 0 1 0 -.26 0 0 1 0 -.26 0 0 1 -1 0 0 0 1'/%3E%3CfeComposite in2='SourceGraphic' operator='in'/%3E%3C/filter%3E%3C/svg%3E#matte");
+      }
+
+      &:is(:hover, .drop-target) img { transform: scale(1.1); }
+    }
+  }
   [data-panel="shortcuts-menu"] { grid-template-columns: 2.3fr 1fr 1fr auto; }
   [data-panel="shortcuts-menu"] .slider { gap: 0; grid-template-columns: auto; }
   [data-panel="shortcuts-menu"] [data-action="reaction"].active i { color: var(--color-active); text-shadow: none; }
   [data-panel="shortcuts-menu"] .shortcut-page-icon { display: inline-flex; justify-content: center; width: 1.2em; }
   [data-panel="shortcuts-menu"] [data-action="scale"] { display: flex; align-items: center; gap: 0.25em; }
-  [data-panel="shortcuts-menu"] [data-panel="shortcut-bin"] { display: none; }
-  &.drag-active [data-panel="shortcuts-menu"] [data-panel="shortcut-bin"] { display: flex; }
-  .shortcut.drop-target { outline: 1px solid #e9db8d; }
+  &.drag-active [data-panel="shortcuts"] [data-panel="shortcut-bin"] {
+    visibility: visible;
+    pointer-events: auto;
+    transition-delay: 0s;
+
+    &::before,
+    img {
+      scale: 1;
+      transition: scale 460ms linear(0, 1.21 54%, 0.91 72%, 1.04 86%, 1), transform 160ms ease-out;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-panel="shortcuts"] [data-panel="shortcut-bin"],
+    &.drag-active [data-panel="shortcuts"] [data-panel="shortcut-bin"] {
+      &, &::before, img { transition: none; }
+    }
+  }
 }
 #ui-bottom > #swade-hud-persistent { margin-bottom: 3px; }
 #interface:has(> :is(#swade-hud-persistent, #swade-hud-character-picker)) #ui-left-column-1 {
@@ -295,7 +372,7 @@
     margin: 0;
     padding: 0.3em;
     border-bottom: var(--header-border);
-    > [data-action="choose-action"] { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    > a:not(.image, .action-star) { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
     .action-star { flex: none; }
   }
   &[data-type="actions"] .item-list > :is(header, .hud-attack-options, [data-action="generate-actions"]) { column-span: all; }
@@ -306,7 +383,7 @@
     .item.attack { max-width: none; }
     .item.attack .weapon-heading {
       padding: 0.1em 0.2em;
-      > a[data-action="item-description"]:not(.image) { flex: 1 1 auto; }
+      > a:not(.image) { flex: 1 1 auto; }
       > .image {
         width: var(--action-image-height);
         flex: 0 0 var(--action-image-height);
@@ -642,6 +719,64 @@ aside.swade-hud-effect-info {
 .swade-hud-shortcut-ammo { display: flex; gap: .25rem; padding-bottom: .3rem; border-bottom: 1px solid currentColor; }
 .swade-hud-shortcut-ammo-info { display: flex; flex: 1; justify-content: flex-start; gap: .35rem; overflow-wrap: anywhere; }
 .swade-hud-shortcut-ammo-reload { flex: 0 0 auto; width: auto; }
+.swade-hud-shortcut-ammo[data-supply="charge"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.swade-hud-powered-actions {
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: 0;
+  padding: .1rem .35rem;
+  font-size: .9em;
+
+  > li + li { margin-top: .2rem; }
+}
+.better-combat-supply-window .window-content:has(.better-combat-powered-description) {
+  padding-block-start: .4rem;
+
+  .better-combat-powered-description { margin-block: 0; }
+}
+.swade-hud-shortcut-ammo .swade-hud-powered-action-info {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .4rem;
+  width: 100%;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  transition: opacity 150ms ease-out;
+
+  &:hover { opacity: .84; }
+  &:focus { outline: none; box-shadow: none; }
+  &:focus-visible { outline: 1px solid currentColor; }
+  &:active { opacity: .62; outline: none; box-shadow: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+.swade-hud-powered-action-dot {
+  width: .45rem;
+  height: .45rem;
+  border-radius: 50%;
+  background: #54d681;
+  box-shadow: 0 0 .25rem #54d681;
+  animation: swade-hud-powered-action-pulse 1.8s ease-in-out infinite;
+}
+@keyframes swade-hud-powered-action-pulse {
+  50% { opacity: .4; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .swade-hud-powered-action-dot { animation: none; }
+}
 .fa-arrows-rotate-reverse { display: inline-block; transform: scaleX(-1); }
 
 .swade-hud-cover-dialog .form-footer {

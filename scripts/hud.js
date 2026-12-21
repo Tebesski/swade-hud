@@ -78,6 +78,7 @@ import {
    setAttackOption,
 } from "./attack-options.js"
 import { itemShortcutActions } from "./item-actions.js"
+import { hudActionHidden, hudControlHidden } from "./settings.js"
 import { ammoTab, chargeTab, weaponActionLabel, weaponFiringOptions } from "./weapon-actions.js"
 import { bennyPool } from "./bennies.js"
 import {
@@ -108,6 +109,7 @@ const EQUIPMENT_MODES = [
    [5, "TwoHands", "fa-sign-language"],
 ]
 const PORTRAITS_PER_PAGE = 3
+const HUD_DRAG_TYPE = "application/x-swade-hud"
 
 function styleTier(item, parts) {
    game.modules?.get?.("swade-better-money")?.api?.styleItemTier?.(item, parts)
@@ -205,6 +207,7 @@ export class SwadeHUD {
    showEffects = true
    queued = false
    hotbarHome = null
+   shortcutDropTarget = null
    layoutObserver = null
    layoutHost = null
    tooltip = null
@@ -418,7 +421,6 @@ export class SwadeHUD {
       this.buildPortrait(content)
       this.buildStatistics(content)
       this.buildSidebars(content)
-      this.buildShortcuts(content)
       this.buildShortcutMenu(content)
       const effects = activeEffects(actor)
       if (this.showEffects) this.effectPanels.buildDock(content, actor, effects)
@@ -427,9 +429,11 @@ export class SwadeHUD {
          this.hotbarHome = { parent: hotbar.parentElement, next: hotbar.nextSibling }
          root.append(hotbar)
       }
-      // Keep native hotbar inputs focused and its listeners connected during HUD refreshes.
-      for (const child of [...root.children]) if (child !== hotbar) child.remove()
-      root.insertBefore(content, hotbar)
+      // Keep the trash transition and native hotbar inputs alive during refreshes.
+      this.highlightShortcutDropTarget(null)
+      const grid = this.buildShortcuts(root, hotbar)
+      for (const child of [...root.children]) if (child !== hotbar && child !== grid) child.remove()
+      root.insertBefore(content, grid)
       root.dataset.dock = "left"
       const parent = document.getElementById("interface") ?? document.body
       if (root.parentElement !== parent) parent.append(root)
@@ -456,6 +460,7 @@ export class SwadeHUD {
    }
 
    hide() {
+      this.clearShortcutDrag()
       this.removeCharacterPicker()
       this.layoutObserver?.disconnect()
       this.layoutObserver = null
@@ -938,8 +943,22 @@ export class SwadeHUD {
                : null,
       }
    }
-   buildShortcuts(root) {
-      const grid = panel(root, "shortcuts")
+   buildShortcuts(root, hotbar) {
+      let grid = root.querySelector('[data-panel="shortcuts"]')
+      if (!grid) {
+         grid = node("div")
+         grid.dataset.panel = "shortcuts"
+         root.insertBefore(grid, hotbar)
+         const bin = panel(grid, "shortcut-bin")
+         bin.title = sbsI18n("swade-hud.UI.RemoveShortcutDrop")
+         const image = node("img")
+         image.alt = ""
+         image.draggable = false
+         image.src = `modules/${MODULE_ID}/assets/trash.gif`
+         bin.append(image)
+      }
+      const bin = grid.lastElementChild
+      for (const slot of grid.querySelectorAll("[data-slot]")) slot.remove()
       const shortcuts = this.shortcuts()
       for (let index = 0; index < 18; index++) {
          const slot = node("div", "shortcut")
@@ -969,8 +988,9 @@ export class SwadeHUD {
             )
             slot.addEventListener("mouseleave", () => this.hideTooltip())
          }
-         grid.append(slot)
+         grid.insertBefore(slot, bin)
       }
+      return grid
    }
    buildShortcutMenu(root) {
       const menu = panel(root, "shortcuts-menu")
@@ -1013,9 +1033,6 @@ export class SwadeHUD {
          actorSize(this.actor),
          sbsI18n("swade-hud.UI.ScaleLeftclick1Rightclick_4320aa025c"),
       )
-      const bin = panel(menu, "shortcut-bin")
-      bin.dataset.action = "shortcut-bin"
-      bin.append(icon("fa-trash-can"))
    }
 
    renderSidebar() {
@@ -1369,17 +1386,19 @@ export class SwadeHUD {
          item.system.actions?.additional ?? {},
       ).filter(
          ([key, action]) =>
-            !excluded?.has(key) && !(item.type === "weapon" && isOpposedAction(action)) &&
+            !excluded?.has(key) && !hudActionHidden(item, action) &&
+            !(item.type === "weapon" && isOpposedAction(action)) &&
             !(
                isBoostLowerTrait(item) &&
                (action.type === "resist" || /^resist$/i.test(action.name ?? ""))
             ),
       )
-      if (!actions.length && !(baseDamage && item.system.damage)) return
+      const showBaseDamage = baseDamage && item.system.damage && !hudControlHidden(item, "Damage")
+      if (!actions.length && !showBaseDamage) return
       const variants = container ?? node("div", "variants controls")
       variants.dataset.itemId = item.id
       variants.dataset.filterValue = item.name.toLocaleLowerCase()
-      if (baseDamage && item.system.damage)
+      if (showBaseDamage)
          this.variant(
             variants,
             item,
@@ -1483,12 +1502,14 @@ export class SwadeHUD {
          primary.append(category, variants)
          const { modes, hiddenKeys } = weaponFiringOptions(item)
          const attack = this.variant(variants, item, "Attack", "formula", "attack")
-         if (modes.length) {
+         if (modes.length && !hudControlHidden(item)) {
             attack.dataset.chooseRof = ""
             attack.setAttribute("aria-haspopup", "dialog")
+            label.setAttribute("aria-haspopup", "dialog")
             attack.append(icon("fa-chevron-down", "rof-chevron"))
          }
-         if (item.system.damage)
+         Object.assign(label.dataset, attack.dataset)
+         if (item.system.damage && !hudControlHidden(item, "Damage"))
             this.variant(variants, item, "Damage", "damage", "damage")
          const combat = game.modules.get("swade-better-combat")?.api
          if (combat?.canManageAmmo?.(item))
@@ -1502,11 +1523,17 @@ export class SwadeHUD {
             combat.bindAttachmentPreload?.(attachments, item)
          }
          if (combat?.canManageCharge?.(item))
-            link(variants, "item-action", "fa-bolt", "", "Manage charges",
+            link(variants, "item-action", "fa-battery-full fa-rotate-270", "", "Manage charges",
                { itemId: item.id, itemAction: "charges" }).className = "variant auxiliary weapon-supply-control"
          row.append(primary)
          const stats = node("div", "variants controls")
          this.actionVariants(row, item, { container: stats, excluded: hiddenKeys })
+         if (!hudControlHidden(item, "Templates")) {
+            for (const template of powerTemplates(item)) {
+               link(stats, "place-template", "fa-ruler-combined", template.label, template.title,
+                  { itemId: item.id, preset: template.preset }).className = "variant auxiliary"
+            }
+         }
          if (stats.childElementCount) row.append(stats)
       }
       if (!weapons.length)
@@ -1549,13 +1576,14 @@ export class SwadeHUD {
       const row = this.itemShell(parent, item, "action trait-action-row")
       this.itemImage(row, item)
       const label = basicActionLabel(item)
+      const hidden = hudControlHidden(item)
       row.dataset.filterValue += " " + label.toLocaleLowerCase()
       const name = link(
          row,
-         "choose-action",
+         hidden ? "item-description" : "choose-action",
          "",
          label,
-         "Use " + label + " · Shift-click to send to chat",
+         (hidden ? "Read " : "Use ") + label + " · Shift-click to send to chat",
       )
       name.dataset.itemChatGesture = ""
       styleTier(item, { name })
@@ -1950,12 +1978,12 @@ export class SwadeHUD {
          combat.bindAttachmentPreload?.(attachments, item)
       }
       if (combat?.canManageCharge?.(item))
-         link(controls, "manage-charges", "fa-retweet fa-arrows-retweet", "", "Manage charges", {itemId: item.id})
+         link(controls, "manage-charges", "fa-battery-full fa-rotate-270", "", "Manage charges", {itemId: item.id})
       const gearControls = game.modules.get("swade-allods")?.api?.hasGearControls?.(item)
       if (gearControls)
          link(controls, "gear-controls", "fa-play", "", `Open Gear Controls for ${item.name}`, {itemId: item.id})
       const actions = itemShortcutActions(this.actor, item, {includeResistance: true})
-      if (item.type === "consumable" || actions.length) {
+      if ((item.type === "consumable" && !hudControlHidden(item)) || actions.length) {
          const direct = actions.length === 1 ? actions[0] : null
          const toggle = direct?.key === "bc-gear-toggle"
          const use = link(
@@ -1967,6 +1995,7 @@ export class SwadeHUD {
                : gearControls && direct ? direct.label : sbsI18n("swade-hud.UI.Useitem_1e14a7f3be"),
             { itemId: item.id, itemAction: "formula" },
          )
+         Object.assign(name.querySelector("a").dataset, use.dataset)
          if (toggle) use.setAttribute("aria-pressed", Boolean(item.flags["swade-better-combat"]?.gearToggleState?.id))
       }
       if ("equipStatus" in item.system) {
@@ -2053,12 +2082,12 @@ export class SwadeHUD {
             const row = this.itemShell(list, item, "chat-card power-row")
             this.itemImage(row, item)
             const details = node("div", "details")
-            this.itemName(details, item)
+            const name = this.itemName(details, item)
             const extras = node("div", "extras")
             const category = node("div")
             category.dataset.section = "category"
             category.className = "power-range"
-            const templates = powerTemplates(item)
+            const templates = hudControlHidden(item, "Templates") ? [] : powerTemplates(item)
             if (!isTemplateRange(item.system.range) || !templates.length) {
                const distance = node("span", "power-distance")
                distance.append(
@@ -2084,14 +2113,16 @@ export class SwadeHUD {
             const cost = node("span", "pp-cost", presentation.text)
             cost.title = presentation.title
             actions.append(cost)
-            link(
+            const cast = link(
                actions,
                "item-action",
                "fa-play",
                "",
                sbsI18n("swade-hud.UI.Castpower_eb8ed5b2f2"),
                { itemId: item.id, itemAction: "formula" },
-            ).className = "cast"
+            )
+            cast.className = "cast"
+            Object.assign(name.querySelector("a").dataset, cast.dataset)
             extras.append(category, actions)
             details.append(extras)
             row.append(details)
@@ -2421,21 +2452,36 @@ export class SwadeHUD {
       })
       root.addEventListener("contextmenu", (event) => this.onContext(event))
       root.addEventListener("dragstart", (event) => this.onDragStart(event))
-      root.addEventListener("dragover", (event) => {
+      const acceptHudDrop = (event) => {
          if (this.isNativeHotbarEvent(event)) return
-         if (
-            event.target.closest(
-               "[data-slot],[data-panel=shortcut-bin],.no-macro",
-            )
-         )
+         const transfer = event.dataTransfer
+         const target = this.owned && transfer?.types.includes("text/plain")
+            ? this.shortcutDropDestination(event)
+            : null
+         if (target) {
             event.preventDefault()
+            if (target.closest('[data-panel="shortcuts"]')) {
+               if (this.element.classList.contains("drag-active")) transfer.dropEffect = "move"
+               else if (transfer.effectAllowed === "copy") transfer.dropEffect = "copy"
+            }
+         }
+         if (root === this.element)
+            this.highlightShortcutDropTarget(target)
+      }
+      root.addEventListener("dragenter", acceptHudDrop)
+      root.addEventListener("dragover", acceptHudDrop)
+      root.addEventListener("dragleave", (event) => {
+         const target = this.shortcutDropTarget
+         const region = target?.closest('[data-panel="shortcuts"]')
+         if ((target?.contains(event.target) || event.target === region) && !region?.contains(event.relatedTarget))
+            this.highlightShortcutDropTarget(null)
       })
       root.addEventListener("drop", (event) =>
          this.onDrop(event).catch((error) => this.report(error)),
       )
       root.addEventListener("dragend", (event) => {
          if (!this.isNativeHotbarEvent(event))
-            this.element?.classList.remove("drag-active")
+            this.clearShortcutDrag()
       })
    }
    isNativeHotbarEvent(event) {
@@ -2447,6 +2493,17 @@ export class SwadeHUD {
             .some((node) => node instanceof Element && node.id === "hotbar") ||
          Boolean(event.target.closest?.("#hotbar"))
       )
+   }
+   guardNativeHotbarDrop(event) {
+      if (game.user?.isGM !== false || !event.dataTransfer?.types.includes(HUD_DRAG_TYPE)
+         || !this.isNativeHotbarEvent(event)) return
+
+      // Allow the browser to deliver the drop event so we can show the warning.
+      event.preventDefault()
+      if (event.type !== "drop") return
+      event.stopImmediatePropagation()
+      this.clearShortcutDrag()
+      ui.notifications.warn(sbsI18n("swade-hud.UI.UseHudHotbar"))
    }
    changeShortcutPage(delta) {
       if (delta !== -1 && delta !== 1) return
@@ -2577,7 +2634,7 @@ export class SwadeHUD {
                   return this.closeDescription()
                return this.showDescription(item, {
                   actions: true, attackOnly: true, placement: "below",
-                  anchor: () => this.sidebar?.querySelector('[data-choose-rof][data-item-id="' + CSS.escape(item.id) + '"]'),
+                  anchor: () => this.sidebar?.querySelector('.variant[data-choose-rof][data-item-id="' + CSS.escape(item.id) + '"]'),
                })
             }
             return useItem(this.actor, item, data.itemAction, event, {castCard: true})
@@ -2593,7 +2650,7 @@ export class SwadeHUD {
             }
             return this.showDescription(item, {
                actions: true, configuredOnly: true,
-               anchor: () => this.sidebar?.querySelector('[data-action="inventory-action"][data-item-id="' + CSS.escape(item.id) + '"]'),
+               anchor: () => this.sidebar?.querySelector('.item-controls [data-action="inventory-action"][data-item-id="' + CSS.escape(item.id) + '"]'),
             })
          }
          case "attribute":
@@ -2823,6 +2880,8 @@ export class SwadeHUD {
       if (doc?.documentName === "Macro")
          return doc.execute({ actor: this.actor, token: this.token }, {promptApproval: true})
       if (!doc || doc.parent?.uuid !== this.actor.uuid) return
+      if (!["weapon", "power", "skill"].includes(doc.type) && hudControlHidden(doc))
+         return this.showDescription(doc)
       const usable = doc.type === "consumable"
       if (
          usable &&
@@ -2952,6 +3011,32 @@ export class SwadeHUD {
          return page
       }, pageIndex, profileKey)
    }
+   highlightShortcutDropTarget(target) {
+      if (target === this.shortcutDropTarget) return
+      this.shortcutDropTarget?.classList.remove("drop-target")
+      target?.classList.add("drop-target")
+      this.shortcutDropTarget = target
+   }
+   shortcutDropDestination(event) {
+      const target = event.target.closest("[data-slot],[data-panel=shortcut-bin],.no-macro")
+      if (target) return target
+      const grid = event.target.closest('[data-panel="shortcuts"]')
+      if (!grid) return null
+
+      // The grid flows down two rows before advancing to the next column.
+      // Split each gutter at its midpoint so the highlight and drop agree.
+      const bounds = grid.getBoundingClientRect()
+      const slot = grid.firstElementChild.getBoundingClientRect()
+      const columns = (grid.childElementCount - 1) / 2
+      const columnPitch = (bounds.width - slot.width) / (columns - 1)
+      const column = Math.round((event.clientX - slot.left - slot.width / 2) / columnPitch)
+      const row = Number(event.clientY >= bounds.top + bounds.height / 2)
+      return grid.children[column * 2 + row] ?? null
+   }
+   clearShortcutDrag() {
+      this.highlightShortcutDropTarget(null)
+      this.element?.classList.remove("drag-active")
+   }
    onDragStart(event) {
       if (this.isNativeHotbarEvent(event)) return
       const source = event.target.closest("[draggable=true]")
@@ -2971,7 +3056,10 @@ export class SwadeHUD {
          if (item) data = { type: "Item", uuid: item.uuid }
       }
       if (!data) return
+      const fromShortcut = validShortcutSlot(data.swadeHudSlot)
       event.dataTransfer.setData("text/plain", JSON.stringify(data))
+      event.dataTransfer.setData(HUD_DRAG_TYPE, "1")
+      event.dataTransfer.effectAllowed = fromShortcut ? "copyMove" : "copy"
       // Give the browser a small image instead of rasterizing an entire item row.
       const info = this.resolveShortcut(data)
       const image = node("div", "swade-hud-drag-image")
@@ -2981,18 +3069,17 @@ export class SwadeHUD {
       document.body.append(image)
       event.dataTransfer.setDragImage(image, 24, 24)
       requestAnimationFrame(() => image.remove())
-      this.element?.classList.add("drag-active")
+      if (fromShortcut)
+         this.element?.classList.add("drag-active")
       this.hideTooltip()
    }
    async onDrop(event) {
       if (this.isNativeHotbarEvent(event)) return
-      const target = event.target.closest(
-         "[data-slot],[data-panel=shortcut-bin],.no-macro",
-      )
+      this.clearShortcutDrag()
+      const target = this.shortcutDropDestination(event)
       if (!target || !this.owned) return
       event.preventDefault()
       event.stopPropagation()
-      this.element?.classList.remove("drag-active")
       let data
       try {
          data = JSON.parse(event.dataTransfer.getData("text/plain"))

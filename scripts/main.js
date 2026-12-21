@@ -19,6 +19,8 @@ import { installToolsRunning } from "./running.js";
 import { registerBruiseTreatment } from "./bumps-and-bruises.js";
 
 const hud = new SwadeHUD();
+for (const type of ["dragover", "drop"])
+  document.addEventListener(type, event => hud.guardNativeHotbarDrop(event), true);
 let advancedTargeting = false;
 const distance = new DistanceOverlay(() => hud.resolveToken(), () => !advancedTargeting && game.settings.get(MODULE_ID, "tokenDistance"));
 Hooks.on("sbsAdvancedTargeting", active => {

@@ -4,7 +4,7 @@ const path = require("node:path");
 const workspace = path.resolve(__dirname, "..");
 const core = "C:/Program Files/Foundry Virtual Tabletop/resources/app/public";
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
-  ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp",
+  ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif",
   ".woff2": "font/woff2", ".json": "application/json" };
 http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");

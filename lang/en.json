@@ -28,6 +28,18 @@
   "swade-hud.CoreRules.HealingCooldown": "Natural Healing becomes available again after {interval}.",
   "SWADEHUD": {
     "settings": {
+      "hidePowerActions": { "name": "Hide Power Actions from players" },
+      "hideWeaponActions": { "name": "Hide Weapon Actions from players" },
+      "hideItemActions": { "name": "Hide Item Actions from players" },
+      "hidePowerDamage": { "name": "Hide Power Damage from players" },
+      "hidePowerTemplates": { "name": "Hide Power Templates from players" },
+      "hideWeaponDamage": { "name": "Hide Weapon Damage from players" },
+      "hideWeaponTemplates": { "name": "Hide Weapon Templates from players" },
+      "hidePlayerControlsHint": "Applies only to players using SWADE HUD. Attack and Cast remain available.",
+      "basicActionSkillNames": {
+        "name": "Basic Action Skill Names",
+        "hint": "Map default skill names to the names used in your world when generating basic actions. Separate mappings with commas. Example: Healing=Medicine, Athletics=Acrobatics."
+      },
       "fixTargetedDamageSoak": {
         "name": "Fix Targeted Damage no Soak for Bennie",
         "hint": "Restore the Soak for Benny button in Targeted Damage when the target has wounds to soak and a Benny is available. Enabled by default."
@@ -500,6 +512,8 @@
       "BackToCharacters": "Back to owned player characters",
       "PreviousCharacters": "Previous characters",
       "NextCharacters": "Next characters",
+      "RemoveShortcutDrop": "Drop here to remove the shortcut",
+      "UseHudHotbar": "Drop this on the SWADE HUD hotbar.",
       "DispositionNeedsToken": "Select a scene token to change its disposition"
     }
   }

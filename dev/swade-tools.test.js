@@ -32,18 +32,28 @@ describe("optional SWADE Tools roll integration", () => {
     const registrations=[];
     game.settings.register=(...args)=>registrations.push(args);
     registerSettings();
-    assert.equal(registrations.length,5);
-    const [namespace,key,config]=registrations[0];
+    const client=registrations.filter(([, , config])=>config.scope==="client");
+    assert.equal(client.length,5);
+    const [namespace,key,config]=client[0];
     assert.equal(namespace,MODULE_ID);assert.equal(key,SWADE_TOOLS_SETTING);
     assert.equal(config.default,true);assert.equal(config.config,true);
     assert.equal(config.scope,"client");assert.equal(config.type,Boolean);
     assert.equal(config.requiresReload,false);
-    const [,globalKey,globalConfig]=registrations[1];
+    const [,globalKey,globalConfig]=client[1];
     assert.equal(globalKey,SWADE_TOOLS_GLOBAL_SETTING);assert.equal(globalConfig.default,false);
     assert.equal(globalConfig.scope,"client");assert.equal(globalConfig.requiresReload,false);
-    for(const [namespace,key,setting] of registrations.slice(2)) {
+    for(const [namespace,key,setting] of client.slice(2)) {
       assert.equal(namespace,MODULE_ID);assert.ok(["tokenDistance","successRates","fixTargetedDamageSoak"].includes(key));
       assert.equal(setting.default,true);assert.equal(setting.config,true);assert.equal(setting.scope,"client");assert.equal(setting.requiresReload,false);
+    }
+    const world = new Map(registrations.filter(([, , config])=>config.scope==="world").map(([,key,config])=>[key,config]));
+    assert.equal(world.size,8);
+    assert.equal(world.get("basicActionSkillNames").default,"");
+    assert.equal(world.get("basicActionSkillNames").type,String);
+    for (const key of ["hidePowerActions","hideWeaponActions","hideItemActions","hidePowerDamage",
+      "hidePowerTemplates","hideWeaponDamage","hideWeaponTemplates"]) {
+      assert.equal(world.get(key).default,false);
+      assert.equal(world.get(key).config,true);
     }
   });
   it("uses native rolls and blocks item dialogs when the HUD disable setting is on",async()=>{

@@ -1,4 +1,5 @@
 import {isOpposedAction} from "./basic-actions.js";
+import {hudControlHidden} from "./settings.js";
 
 export const SUPPRESSIVE_FIRE_ACTION = "better-combat-suppressive-fire";
 const BETTER_COMBAT = "swade-better-combat";
@@ -91,15 +92,52 @@ export function refreshShortcutAmmoRow(root, item) {
 }
 
 export function refreshShortcutChargeRow(root, item) {
-  const detail = root?.querySelector('[data-supply="charge"] .swade-hud-shortcut-ammo-info');
-  const info = detail && chargeDetails(item);
+  const row = root?.querySelector('[data-supply="charge"]');
+  const info = row && chargeDetails(item);
   if (!info) return false;
+  const detail = row.querySelector(".swade-hud-shortcut-ammo-info");
   const {count, name} = chargeRowText(info);
   const countNode = detail.firstElementChild, nameNode = detail.lastElementChild;
-  if (countNode.textContent === count && nameNode.textContent === name) return false;
+  const actionsChanged = refreshPoweredActions(row, item, info);
+  if (countNode.textContent === count && nameNode.textContent === name) return actionsChanged;
   countNode.textContent = count;
   countNode.hidden = !count;
   nameNode.textContent = name;
+  return true;
+}
+
+function refreshPoweredActions(row, item, info) {
+  const list = row.querySelector(".swade-hud-powered-actions");
+  const actions = info.status === "Ready" && !hudControlHidden(item)
+    ? (game.modules.get(BETTER_COMBAT)?.api?.armedPoweredActions?.(item) ?? [])
+      .map(({id, name, cost}) => ({id, name, cost}))
+    : [];
+  const signature = JSON.stringify(actions);
+  if (list.dataset.actions === signature) return false;
+  list.dataset.actions = signature;
+  list.hidden = !actions.length;
+  list.replaceChildren(...actions.map(({id, name, cost}) => {
+    const entry = document.createElement("li");
+    const detail = document.createElement("button");
+    detail.type = "button";
+    detail.className = "swade-hud-powered-action-info";
+    detail.addEventListener("click", event => {
+      event.stopPropagation();
+      void game.modules.get(BETTER_COMBAT)?.api?.openPoweredActionDescription?.(item, id)
+        ?.catch(error => ui.notifications.error(error.message));
+    });
+    const indicator = document.createElement("span");
+    indicator.className = "swade-hud-powered-action-dot";
+    indicator.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = name;
+    const charges = document.createElement("span");
+    charges.textContent = `[${cost}]`;
+    charges.setAttribute("aria-label", `${cost} ${cost === 1 ? "charge" : "charges"}`);
+    detail.append(indicator, label, charges);
+    entry.append(detail);
+    return entry;
+  }));
   return true;
 }
 
@@ -133,10 +171,17 @@ function supplyRow(item, canReload, charge) {
     reload.title = charge ? "Manage charges" : "Manage ammunition";
     reload.setAttribute("aria-label", reload.title);
     const icon = document.createElement("i");
-    icon.className = "fa-solid " + (charge ? "fa-retweet fa-arrows-retweet" : "fa-arrows-rotate fa-arrows-rotate-reverse");
+    icon.className = "fa-solid " + (charge ? "fa-battery-full fa-rotate-270" : "fa-arrows-rotate fa-arrows-rotate-reverse");
     icon.setAttribute("aria-hidden", "true");
     reload.append(icon);
     row.append(reload);
+  }
+  if (charge) {
+    const list = document.createElement("ul");
+    list.className = "swade-hud-powered-actions";
+    list.setAttribute("aria-label", "Active powered actions");
+    row.append(list);
+    refreshPoweredActions(row, item, info);
   }
   return row;
 }
