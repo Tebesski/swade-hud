@@ -448,6 +448,7 @@ export class SwadeHUD {
       if (this.activeSidebar) this.renderSidebar()
       this.description?.refreshAmmo?.()
       this.description?.refreshCharge?.()
+      this.description?.refreshUses?.()
       this.description?.positionAtShortcut?.()
    }
 
@@ -1991,12 +1992,13 @@ export class SwadeHUD {
             actions.length ? "inventory-action" : "consume",
             gearControls ? "fa-bolt" : "fa-play",
             "",
-            toggle ? item.system.actions.additional[direct.key].name
+            toggle ? (item.flags["swade-better-combat"]?.gearToggle?.usable ? direct.label : item.system.actions.additional[direct.key].name)
                : gearControls && direct ? direct.label : sbsI18n("swade-hud.UI.Useitem_1e14a7f3be"),
             { itemId: item.id, itemAction: "formula" },
          )
          Object.assign(name.querySelector("a").dataset, use.dataset)
-         if (toggle) use.setAttribute("aria-pressed", Boolean(item.flags["swade-better-combat"]?.gearToggleState?.id))
+         if (toggle && !item.flags["swade-better-combat"]?.gearToggle?.usable)
+            use.setAttribute("aria-pressed", Boolean(item.flags["swade-better-combat"]?.gearToggleState?.id))
       }
       if ("equipStatus" in item.system) {
          const [, mode, glyph] =

@@ -101,6 +101,21 @@ describe("weapon firing options", () => {
     off = true;
     assert.equal(weaponActionLabel(item, suppressorKey, additional[suppressorKey]), "Suppressor (OFF)");
   });
+
+  it("labels Usable actions with the latest remaining and maximum uses", (context) => {
+    const previousModules = game.modules;
+    context.after(() => { game.modules = previousModules; });
+    const action = {name: "Use: Flamberge", type: "macro"};
+    let uses = {value: 1, max: 1};
+    game.modules = new Map([[combat, {api: {usableItemUses: () => uses}}]]);
+    assert.equal(weaponActionLabel(weapon, "bc-gear-toggle", action), "Use: Flamberge (1/1)");
+    uses.value = 0;
+    assert.equal(weaponActionLabel(weapon, "bc-gear-toggle", action), "Use: Flamberge (0/1)");
+    uses = {value: null, max: null};
+    assert.equal(weaponActionLabel(weapon, "bc-gear-toggle", action), "Use: Flamberge (∞/∞)");
+    uses = null;
+    assert.equal(weaponActionLabel(weapon, "bc-gear-toggle", {name: "Toggle: Flamberge", type: "macro"}), "Flamberge");
+  });
 });
 
 describe("actor scale and grid footprints", () => {

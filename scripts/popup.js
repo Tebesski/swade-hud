@@ -4,7 +4,7 @@ import {t as sbsI18n} from "./i18n.mjs";
 import { renderItemSummary } from "./item-summary.js";
 import { showModifierDialog } from "./modifiers.js";
 import { renderItemActions } from "./item-actions.js";
-import { refreshShortcutAmmoRow, refreshShortcutChargeRow } from "./weapon-actions.js";
+import { refreshShortcutAmmoRow, refreshShortcutChargeRow, weaponActionLabel } from "./weapon-actions.js";
 import { raiseHudPanel } from "./panel-focus.js";
 export function createItemPopup(actor, item, { actions = false, anchor, configuredOnly = false, placement, attackOnly = false } = {}) {
   if (actions) return createShortcutPopup(actor, item, anchor, configuredOnly, placement, attackOnly);
@@ -82,6 +82,15 @@ function createShortcutPopup(actor, item, anchor, configuredOnly, placement, att
     }
     refreshAmmo() { refreshShortcutAmmoRow(this.element, item); }
     refreshCharge() { return refreshShortcutChargeRow(this.element, item); }
+    refreshUses() {
+      const key = "bc-gear-toggle";
+      const label = this.element?.querySelector(`[data-popup-action="${key}"] > span`);
+      const action = item.system.actions?.additional?.[key];
+      if (label && action) {
+        const text = weaponActionLabel(item, key, action);
+        if (label.textContent !== text) label.textContent = text;
+      }
+    }
     positionAtShortcut() {
       const target = typeof anchor === "function" ? anchor() : anchor;
       if (!target?.isConnected || !this.element?.isConnected) return;

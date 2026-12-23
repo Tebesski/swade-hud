@@ -48,6 +48,10 @@ export function weaponActionLabel(item, key, action) {
   const attachmentToggle = key.startsWith(ATTACHMENT_TOGGLE_PREFIX);
   const name = attachmentToggle || key === "bc-gear-toggle" ? action.name?.replace(/^Toggle:\s*/i, "") : action.name;
   const label = name || (rof ? `RoF ${action.dice}` : key);
+  if (key === "bc-gear-toggle") {
+    const uses = globalThis.game?.modules?.get(BETTER_COMBAT)?.api?.usableItemUses?.(item);
+    if (uses) return label + ` (${uses.value ?? "∞"}/${uses.max ?? "∞"})`;
+  }
   const shots = Number(action.resourcesUsed ?? (rof ? 1 : 0));
   if (item.type === "weapon" && shots > 0) {
     const cost = ` (${shots})`;
