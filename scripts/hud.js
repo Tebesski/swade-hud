@@ -21,6 +21,7 @@ import {
    recoverShaken,
    hasSwadeToolsItemDialog,
    openSwadeToolsItemDialog,
+   isAttackWeapon,
 } from "./swade.js"
 import { createItemPopup } from "./popup.js"
 import { raiseHudPanel } from "./panel-focus.js"
@@ -1388,7 +1389,7 @@ export class SwadeHUD {
       ).filter(
          ([key, action]) =>
             !excluded?.has(key) && !hudActionHidden(item, action) &&
-            !(item.type === "weapon" && isOpposedAction(action)) &&
+            !(isAttackWeapon(item) && isOpposedAction(action)) &&
             !(
                isBoostLowerTrait(item) &&
                (action.type === "resist" || /^resist$/i.test(action.name ?? ""))
@@ -1459,7 +1460,8 @@ export class SwadeHUD {
             sbsI18n("swade-hud.UI.Generatebasicactions_f3bcac1a6c"),
          )
       const weapons = sorted(
-         itemsOf(this.actor, "weapon").filter((item) => {
+         itemsOf(this.actor, "weapon", "shield").filter((item) => {
+            if (!isAttackWeapon(item)) return false
             const system = item.system
             const natural =
                system.isNaturalWeapon ||
@@ -2369,7 +2371,7 @@ export class SwadeHUD {
                   this.owned && this.actor.items.get(control.dataset.itemId)
                return Boolean(
                   item &&
-                  (item.type === "weapon" || ![2, 4, 5].includes(state)),
+                  (["weapon", "shield"].includes(item.type) || ![2, 4, 5].includes(state)),
                )
             },
             onClick: async (_event, control) => {
@@ -2380,7 +2382,7 @@ export class SwadeHUD {
                      const previousState = item.system.equipStatus
                      await item.setEquipState(state)
                      if (
-                        item.type === "weapon" &&
+                        ["weapon", "shield"].includes(item.type) &&
                         previousState !== state &&
                         item.system.equipStatus === state
                      ) {
@@ -2786,6 +2788,17 @@ export class SwadeHUD {
          return this.changeShortcutPage(-1)
       }
       if (!this.owned) return
+      if (game.user.isGM && this.actor.img && event.target.closest('[data-panel="portrait"] .avatar')) {
+         event.preventDefault()
+         event.stopPropagation()
+         const actor = this.actor
+         return new foundry.applications.apps.ImagePopout({
+            src: actor.img,
+            uuid: actor.uuid,
+            window: { title: actor.name },
+            shareable: actor.isOwner,
+         }).render({ force: true }).catch(error => this.report(error))
+      }
       if (event.target.closest('[data-action="extra"][data-extra="hold"]')) {
          event.preventDefault()
          event.stopPropagation()
@@ -2919,7 +2932,7 @@ export class SwadeHUD {
          usable ||
          skill ||
          charged ||
-         doc.type === "weapon" ||
+         isAttackWeapon(doc) ||
          doc.type === "power" ||
          actions.length > 1
       ) {

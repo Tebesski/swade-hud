@@ -1,6 +1,6 @@
 import {t as sbsI18n} from "./i18n.mjs";
 import { powerTemplates, placePowerTemplate, isBoostLowerTrait, powerCostPresentation } from "./powers.js";
-import { ATTRIBUTES, localize, rollSkill, useItem } from "./swade.js";
+import { ATTRIBUTES, isAttackWeapon, localize, rollSkill, useItem } from "./swade.js";
 import { basicActionLabel, COMMON_SKILL_ACTIONS, commonSkillActionLabel, isOpposedAction, rollCommonSkillAction } from "./basic-actions.js";
 
 import {isRedundantSingleShot, shortcutAmmoRow, shortcutChargeRow, weaponActionLabel, weaponFiringOptions} from "./weapon-actions.js";
@@ -10,7 +10,7 @@ import {hudActionHidden, hudControlHidden} from "./settings.js";
 export function itemShortcutActions(actor, item, { includeResistance = false } = {}) {
   const actions = item.system.actions;
   if (!actions) return [];
-  if (!["weapon", "power"].includes(item.type) && hudControlHidden(item)) return [];
+  if (!isAttackWeapon(item) && item.type !== "power" && hudControlHidden(item)) return [];
   const traitLabel = (name) => {
     const value = String(name ?? "").trim();
     const attribute = ATTRIBUTES.find(([key, label]) => [key, localize(label, key)]
@@ -53,6 +53,7 @@ export function renderItemActions(actor, item, refresh, { compact = false, confi
     group.append(destination);
   };
   const system = item.system;
+  const weapon = isAttackWeapon(item);
   const combat = game.modules.get("swade-better-combat")?.api;
   const managesAmmo = combat?.canManageAmmo?.(item);
   const managesCharge = combat?.canManageCharge?.(item);
@@ -120,7 +121,7 @@ export function renderItemActions(actor, item, refresh, { compact = false, confi
     for (const kind of Object.keys(COMMON_SKILL_ACTIONS)) {
       button(commonSkillActionLabel(kind), "", kind);
     }
-  } else if (item.type === "weapon") {
+  } else if (weapon) {
     const ammo = compact && !attackOnly && managesAmmo ? shortcutAmmoRow(item, true) : null;
     if (ammo) group.append(ammo);
     row("attack-actions");
@@ -144,14 +145,14 @@ export function renderItemActions(actor, item, refresh, { compact = false, confi
     row("additional-actions");
     for (const action of itemShortcutActions(actor, item)) button(action.label, action.icon, action.key);
   }
-  if (!configuredOnly && ["weapon", "power"].includes(item.type)) {
+  if (!configuredOnly && (weapon || item.type === "power")) {
     if (modes.length || extra.some(([key]) => key !== throwing?.[0])) row("additional-actions");
     for (const mode of modes) button(mode.label, "fa-play", mode.key);
     for (const [key,action] of extra) {
       if (key === throwing?.[0]) continue;
       button(weaponActionLabel(item, key, action), action.type === "damage" ? "fa-burst" : "fa-play", key);
     }
-    if (!attackOnly && compact && item.type === "weapon" && damage) {
+    if (!attackOnly && compact && weapon && damage) {
       row("damage-actions");
       button("Damage: " + damage, "fa-burst", "damage");
     }

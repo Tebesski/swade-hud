@@ -1,4 +1,4 @@
-import { MODULE_ID, SWADE_TOOLS_SETTING, SWADE_TOOLS_GLOBAL_SETTING } from "./swade.js";
+import { isAttackWeapon, MODULE_ID, SWADE_TOOLS_SETTING, SWADE_TOOLS_GLOBAL_SETTING } from "./swade.js";
 import { TARGETED_DAMAGE_SOAK_SETTING } from "./targeted-damage.js";
 
 const playerVisibilitySettings = [
@@ -8,13 +8,13 @@ const playerVisibilitySettings = [
 
 export function hudControlHidden(item, category = "Actions") {
   if (globalThis.game?.user?.isGM !== false) return false;
-  const kind = item.type === "power" ? "Power" : item.type === "weapon" ? "Weapon" : "Item";
+  const kind = item.type === "power" ? "Power" : isAttackWeapon(item) ? "Weapon" : "Item";
   if (kind === "Item" && category !== "Actions") return false;
   return game.settings.get(MODULE_ID, "hide" + kind + category) === true;
 }
 
 export function hudActionHidden(item, action) {
-  const damage = item.type === "weapon" || item.type === "power";
+  const damage = isAttackWeapon(item) || item.type === "power";
   return hudControlHidden(item, damage && action?.type === "damage" ? "Damage" : "Actions");
 }
 

@@ -1,7 +1,7 @@
 import {t as sbsI18n} from "./i18n.mjs";
 import { findEdge } from "./basic-actions.js";
 import { applyTimedStatus } from "./effects.js";
-import { hasStatus } from "./swade.js";
+import { hasStatus, isAttackWeapon } from "./swade.js";
 
 const MODULE_ID = "swade-hud";
 const MARKER = "swadeHudWeaponOptions";
@@ -44,7 +44,7 @@ export function setAttackOption(actor, id, active) {
 }
 
 export function weaponRollKind(item, action) {
-  if (item?.type !== "weapon") return;
+  if (!isAttackWeapon(item)) return;
   const variant = item.system.actions?.additional?.[action];
   if (action === "damage" || variant?.type === "damage") return "damage";
   if (action === "formula" || variant?.type === "trait") return "attack";

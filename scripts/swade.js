@@ -35,6 +35,7 @@ export const localize = (key, fallback = key) => {
   return result === key ? fallback : result;
 };
 export const itemsOf = (actor, ...types) => actor.items.filter((item) => types.includes(item.type));
+export const isAttackWeapon = item => item?.type === "weapon" || item?.type === "shield" && !!item.system?.isMelee;
 export const sorted = (items) => [...items].sort((a, b) => (a.sort - b.sort) || a.name.localeCompare(b.name));
 export const canRollSkills = (actor) => ["character", "npc"].includes(actor.type);
 export const dieLabel = (die, modifier = die?.modifier) => {
